@@ -5,3 +5,6 @@ Pillow
 
 # Stands in for the firmware's compiler in the device compile check (README, Tests), so bump it with the firmware.
 mpy-cross==1.29.*
+
+# For automated/scripted workflows with the device.
+mpremote
