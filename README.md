@@ -3,9 +3,16 @@
 Test ideas with a [Raspberry Pi Pico](https://www.raspberrypi.com/products/raspberry-pi-pico/)
 (RP2040) and the [Pimoroni Pico Explorer Base](https://shop.pimoroni.com/products/pico-explorer-base).
 
-The on-device code is a MicroPython app that cycles between three
-views (sensors, countdown timer, agenda calendar) driven
-by the Explorer's X/Y buttons, with A/B forwarded to the active view.
+The MicroPython app has three views. Press **X** for the previous view or
+**Y** for the next. **A** and **B** control the active view.
+
+## Display previews
+
+These 240 × 240 previews use the app's drawing code and sample data.
+
+| Sensors | Countdown timer | Agenda calendar |
+| :---: | :---: | :---: |
+| ![Temperature, pressure, humidity, and gas resistance with 24-hour graphs around a central clock](images/sensors.png) | ![A running 15-minute timer with elapsed time above the preset, remaining time below, and a partially drained ring](images/countdown.png) | ![A timeline of pollen, waste pickups, and weather alerts, with progress bars for events already underway](images/calendar.png) |
 
 ## Layout
 
