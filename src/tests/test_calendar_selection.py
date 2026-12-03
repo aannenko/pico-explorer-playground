@@ -69,7 +69,7 @@ def test_cycle_to_calendar_after_month_away_draws_first_frame(
     clock = [utc_epoch(2026, 9, 14, 7, 0, 0)]
     panel = _Panel()
     calendar = app_module._build_calendar_display(
-        app_module._build_calendar_geometry(panel),
+        app_module._build_calendar_geometry(panel, 1),
         _time_service(lambda: clock[0]),
         [_no_events] * 4,
         lambda: False,
@@ -126,7 +126,7 @@ def test_time_left_is_real_across_the_fall_back(app_module) -> None:
     end_utc = utc_epoch(2026, 10, 26, 8, 0, 0)
     panel = _Panel()
     calendar = app_module._build_calendar_display(
-        app_module._build_calendar_geometry(panel),
+        app_module._build_calendar_geometry(panel, 1),
         _time_service(lambda: utc),
         [lambda now_utc: [create_event("UV", utc - 600, end_utc - (utc - 600), color_index=STREAM_YELLOW)]],
         lambda: False,
@@ -150,7 +150,10 @@ def test_default_pollen_labels_and_any_five_capitals_but_nothing_wider_fit_besid
     events = [create_event(label, start_utc, end_utc - start_utc, STREAM_YELLOW) for label in labels]
     panel = _Panel()
     calendar = app_module._build_calendar_display(
-        app_module._build_calendar_geometry(panel), _time_service(lambda: utc), [lambda now_utc: events], lambda: False
+        app_module._build_calendar_geometry(panel, 1),
+        _time_service(lambda: utc),
+        [lambda now_utc: events],
+        lambda: False,
     )
 
     calendar.initialize()
@@ -163,7 +166,7 @@ def test_streams_are_marked_and_coloured_by_type_waste_then_in_the_open_meteo_or
     meteo_streams = [(lambda now_utc: []) for _ in range(3 + len(config_defaults.POLLEN_THRESHOLDS))]
     panel = _Panel()
     calendar = app_module._build_calendar_display(
-        app_module._build_calendar_geometry(panel), _time_service(lambda: 0), meteo_streams, lambda: False
+        app_module._build_calendar_geometry(panel, 1), _time_service(lambda: 0), meteo_streams, lambda: False
     )
 
     pollen = [(_icons_data.GLYPH_FLOWER, STREAM_GREEN)] * len(config_defaults.POLLEN_THRESHOLDS)
@@ -182,7 +185,7 @@ def test_the_widest_glyph_sets_where_the_fields_start(app_module, monkeypatch) -
     aqi = [create_event("AQI", utc - 600, 3600, STREAM_YELLOW)]
     panel = _Panel()
     calendar = app_module._build_calendar_display(
-        app_module._build_calendar_geometry(panel),
+        app_module._build_calendar_geometry(panel, 1),
         _time_service(lambda: utc),
         [_no_events, _no_events, lambda now_utc: aqi],
         lambda: False,
@@ -206,7 +209,7 @@ def test_the_widest_glyph_sets_where_the_fields_start(app_module, monkeypatch) -
 def test_pickups_past_a_dst_change_keep_their_wall_clock_time(app_module, utc: int, agenda: tuple) -> None:
     panel = _Panel()
     calendar = app_module._build_calendar_display(
-        app_module._build_calendar_geometry(panel), _time_service(lambda: utc), [_no_events] * 4, lambda: False
+        app_module._build_calendar_geometry(panel, 1), _time_service(lambda: utc), [_no_events] * 4, lambda: False
     )
 
     calendar.initialize()

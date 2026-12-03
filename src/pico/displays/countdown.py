@@ -30,6 +30,8 @@ DURATIONS_SEC = (
     8 * 60 * 60,
 )
 LABELS = ("5 min", "10 min", "15 min", "30 min", "1 hour", "2 hours", "4 hours", "8 hours")
+# Width budgets for bitmap8: '0' is a widest digit and every preset has two printed hour digits.
+SIDE_TEXTS = ("-00:00:00", "Paused", "Done!")
 
 _DEFAULT_DURATION_SEC = const(2 * 60 * 60)
 

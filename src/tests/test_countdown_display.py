@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from displays.countdown import Display, DURATIONS_SEC
+from displays import ring
+from displays.countdown import Display, DURATIONS_SEC, LABELS
+from displays.palette import BLACK, ORANGE, WHITE, GRAY
 from displays.ring import RING_SEGMENTS, TEXT_ABOVE_CENTER, TEXT_BELOW_CENTER, TEXT_CENTER
 from services.countdown_timer import (
     CountdownTimer,
@@ -13,6 +15,27 @@ from services.countdown_timer import (
 )
 
 from conftest import RecordingRenderer
+from _fakes import FakePicoGraphics, assert_first_frame
+
+
+@pytest.mark.parametrize(
+    "elapsed, digests", [
+        (0, ("bc2abe041f55bb1dbf18", "17c6329faddf63605086", "3e9a889176186bdeb699")),
+        (125, ("e4ba1443c7a880661bb0", "bd58c153172b1e91a7eb", "4d81f0db5a3930d2b3f4")),
+    ], ids=["idle", "running"],
+)
+def test_countdown_first_frame_matches_explorer(elapsed, digests) -> None:
+    panel = FakePicoGraphics()
+    clock = [1000]
+    timer = CountdownTimer(get_time=lambda: clock[0])
+    geometry = ring.Geometry(panel, "bitmap8", 8, 1, LABELS, ("-00:00:00", "Paused", "Done!"))
+    display = Display(ring.Renderer(geometry, ring.Colors(BLACK, ORANGE, WHITE, GRAY)), timer)
+    if elapsed:
+        timer.start()
+        clock[0] += elapsed  # first entry while already running: includes a two-segment erase polygon
+    panel.calls.clear()
+    display.initialize()
+    assert_first_frame(panel, *digests)
 
 
 class FakeRenderer(RecordingRenderer):

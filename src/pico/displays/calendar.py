@@ -12,8 +12,10 @@ from displays.shared.header import (
     format_header_time,
     header_date_x,
     header_fits,
+    widest_date,
     widest_name,
 )
+from displays.typography import LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
 from scheduling.event import Event
 from utilities.log import log_exception
 
@@ -40,7 +42,6 @@ _RAIL_PX = const(2)
 # Either side of a glyph: to the start times and to the fields.
 _GLYPH_GAP_PX = const(8)
 _BADGE_R_PX = const(7)
-_BADGE_TEXT_SCALE = const(2)
 _NO_STREAM = const(-1)
 
 
@@ -73,9 +74,9 @@ class Geometry:
     for a progress bar under it, right of a rail of stream glyphs with the start times left of it.  The header keeps
     room after the widest date for the badge that marks a failed source.
 
-    ``glyph_width`` is the widest glyph's width in its own pixels; glyphs are drawn at ``label_text_scale``.  Raises
-    ``RuntimeError`` if the widest header and the badge don't fit the panel width or fewer than two slots fit under
-    it.
+    ``glyph_width`` and ``glyph_height`` bound the art in its native pixels; glyphs are drawn at the small text's
+    scale.  Raises ``RuntimeError`` unless the header, failed-source badge, glyphs, day headings and at least two
+    slots fit.
     """
 
     def __init__(
@@ -83,25 +84,28 @@ class Geometry:
         pico_graphics: PicoGraphics,
         font: str,
         font_height: int,
-        header_text_scale: int,
-        label_text_scale: int,
+        ui_scale: int,
         glyph_width: int,
+        glyph_height: int,
     ) -> None:
         self.pico_graphics = pico_graphics
         self.width, self.height = pico_graphics.get_bounds()
         self.font = font
+        header_text_scale = LARGE_TEXT_SCALE * ui_scale
+        label_text_scale = SMALL_TEXT_SCALE * ui_scale
 
         # The badge sits after the date, as far from it as the header's characters are from one another.
-        badge_room = 2 * _BADGE_R_PX + 1 + header_text_scale
+        self.badge_r = _BADGE_R_PX * ui_scale
+        badge_room = 2 * self.badge_r + 1 + header_text_scale
         if not header_fits(pico_graphics, font, header_text_scale, self.width - badge_room):
             raise RuntimeError("calendar geometry: no room for header (font/scale too large)")
         self.header_text_scale = header_text_scale
         self.date_x = header_date_x(pico_graphics, font, header_text_scale)
         self.label_text_scale = label_text_scale
-        self.badge_x = self.width - _BADGE_R_PX - 1
+        self.badge_x = self.width - self.badge_r - 1
         self.badge_y = ((font_height - _DESCENDER_ROWS) * header_text_scale - 1) // 2
-        self.badge_text_x = self.badge_x - pico_graphics.measure_text("!", scale=_BADGE_TEXT_SCALE) // 2
-        self.badge_text_y = self.badge_y - (font_height - _DESCENDER_ROWS) * _BADGE_TEXT_SCALE // 2
+        self.badge_text_x = self.badge_x - pico_graphics.measure_text("!", scale=label_text_scale) // 2
+        self.badge_text_y = self.badge_y - (font_height - _DESCENDER_ROWS) * label_text_scale // 2
 
         # A start time, or the weekday of an event in progress since before today, ends at time_right.
         self.time_right = max(
@@ -110,16 +114,33 @@ class Geometry:
                                        scale=label_text_scale),
         )
         glyph_cell_width = glyph_width * label_text_scale
-        self.rail_x = self.time_right + _GLYPH_GAP_PX + glyph_cell_width // 2
-        self.field_x = self.time_right + _GLYPH_GAP_PX + glyph_cell_width + _GLYPH_GAP_PX
+        glyph_gap = _GLYPH_GAP_PX * ui_scale
+        self.rail_width = _RAIL_PX * ui_scale
+        self.rail_x = self.time_right + glyph_gap + glyph_cell_width // 2
+        self.field_x = self.time_right + 2 * glyph_gap + glyph_cell_width
 
-        self.field_height = (font_height - _DESCENDER_ROWS) * label_text_scale + 2 * _FIELD_PAD_PX
-        self.slot_pitch = self.field_height + _BAR_PX + _SLOT_GAP_PX
-        self.body_top = font_height * header_text_scale + _BODY_MARGIN_PX
+        self.field_pad = _FIELD_PAD_PX * ui_scale
+        self.text_inset = _TEXT_INSET_PX * ui_scale
+        self.note_gap = _NOTE_GAP_PX * ui_scale
+        self.bar_height = _BAR_PX * ui_scale
+        self.field_height = (font_height - _DESCENDER_ROWS) * label_text_scale + 2 * self.field_pad
+        slot_gap = _SLOT_GAP_PX * ui_scale
+        self.slot_pitch = self.field_height + self.bar_height + slot_gap
+        self.body_top = font_height * header_text_scale + _BODY_MARGIN_PX * ui_scale
         # A day header takes a slot, and the event after it another.
-        self.slot_count = (self.height - self.body_top + _SLOT_GAP_PX) // self.slot_pitch
+        self.slot_count = (self.height - self.body_top + slot_gap) // self.slot_pitch
         if self.slot_count < 2:
             raise RuntimeError("calendar geometry: no room for two slots (font/scale too large)")
+        if glyph_height * label_text_scale > self.field_height:
+            raise RuntimeError("calendar geometry: glyph taller than field")
+        room = self.width - self.field_x
+        if room <= 2 * self.text_inset or any(
+            pico_graphics.measure_text(text, scale=label_text_scale) > room
+            for text in ("Tomorrow", widest_date(pico_graphics, label_text_scale))
+        ):
+            raise RuntimeError("calendar geometry: no room for field or day heading")
+        if self.badge_y < self.badge_r or self.badge_text_y < 0:
+            raise RuntimeError("calendar geometry: badge taller than header")
 
 
 class Display(_Display):
@@ -212,7 +233,7 @@ class Display(_Display):
         gfx.clear()
         self._draw_header(now_local, source_failed)
         gfx.set_pen(DARK_GRAY)
-        gfx.rectangle(geom.rail_x - _RAIL_PX // 2, geom.body_top, _RAIL_PX, geom.height - geom.body_top)
+        gfx.rectangle(geom.rail_x - geom.rail_width // 2, geom.body_top, geom.rail_width, geom.height - geom.body_top)
 
         today = now_local // _SEC_PER_DAY
         day = today
@@ -270,9 +291,9 @@ class Display(_Display):
         gfx.set_pen(RED if source_failed else GRAY)
         gfx.text(date_text, geom.date_x, 0, scale=geom.header_text_scale)
         if source_failed:
-            gfx.circle(geom.badge_x, geom.badge_y, _BADGE_R_PX)
+            gfx.circle(geom.badge_x, geom.badge_y, geom.badge_r)
             gfx.set_pen(LABEL_FOR_SLOT[RED])
-            gfx.text("!", geom.badge_text_x, geom.badge_text_y, scale=_BADGE_TEXT_SCALE)
+            gfx.text("!", geom.badge_text_x, geom.badge_text_y, scale=geom.label_text_scale)
 
     def _draw_day_header(self, slot: int, start_local: int, today: int) -> None:
         geom = self._geom
@@ -282,7 +303,7 @@ class Display(_Display):
             text = format_header_time(start_local)[1]
         self._gfx.set_pen(GRAY)
         self._gfx.text(
-            text, geom.field_x, geom.body_top + slot * geom.slot_pitch + _FIELD_PAD_PX, scale=geom.label_text_scale
+            text, geom.field_x, geom.body_top + slot * geom.slot_pitch + geom.field_pad, scale=geom.label_text_scale
         )
 
     def _draw_event(
@@ -301,7 +322,7 @@ class Display(_Display):
         gfx = self._gfx
         scale = geom.label_text_scale
         y = geom.body_top + slot * geom.slot_pitch
-        text_y = y + _FIELD_PAD_PX
+        text_y = y + geom.field_pad
         field_width = geom.width - geom.field_x
         start = event.start_utc
         glyph, field_color_index, _ = stream
@@ -309,7 +330,7 @@ class Display(_Display):
 
         # The rail breaks beside the field, so it doesn't show through the glyph.
         gfx.set_pen(BLACK)
-        gfx.rectangle(geom.rail_x - _RAIL_PX // 2, y, _RAIL_PX, geom.field_height)
+        gfx.rectangle(geom.rail_x - geom.rail_width // 2, y, geom.rail_width, geom.field_height)
         glyph_width, glyph_height, _ = glyph
         icons_p4.draw_icon(
             gfx,
@@ -329,11 +350,11 @@ class Display(_Display):
             note = "in " + _format_duration(start - now_utc)
         else:
             note = ""
-        label_x = geom.field_x + _TEXT_INSET_PX
-        label_end = geom.width - _TEXT_INSET_PX
+        label_x = geom.field_x + geom.text_inset
+        label_end = geom.width - geom.text_inset
         if note:
             note_x = label_end - gfx.measure_text(note, scale=scale)
-            label_end = note_x - _NOTE_GAP_PX
+            label_end = note_x - geom.note_gap
         gfx.set_pen(LABEL_FOR_SLOT[field_pen])
         gfx.text(_fitting_prefix(gfx, event.label, label_end - label_x, scale), label_x, text_y, scale=scale)
         if note:
@@ -343,9 +364,9 @@ class Display(_Display):
             elapsed_px = field_width * (now_utc - start) // event.duration_sec
             bar_y = y + geom.field_height
             gfx.set_pen(WHITE)
-            gfx.rectangle(geom.field_x, bar_y, elapsed_px, _BAR_PX)
+            gfx.rectangle(geom.field_x, bar_y, elapsed_px, geom.bar_height)
             gfx.set_pen(DARK_GRAY)
-            gfx.rectangle(geom.field_x + elapsed_px, bar_y, field_width - elapsed_px, _BAR_PX)
+            gfx.rectangle(geom.field_x + elapsed_px, bar_y, field_width - elapsed_px, geom.bar_height)
 
         fields = time.gmtime(start_local)
         if in_progress and start_local // _SEC_PER_DAY < today:

@@ -43,8 +43,6 @@ from services.wifi_client import WifiClient
 
 _SEC_PER_HOUR = const(3600)
 
-_SECONDARY_TEXT_SCALE = const(2)
-
 # Also how often ntptime queries pool.ntp.org, whose guidelines suggest at most 4-5 queries an hour.
 _NETWORK_UPKEEP_PERIOD_MS = const(4 * 60 * 60 * 1000)
 
@@ -105,7 +103,7 @@ class App:
         self.network_upkeep = network_upkeep
 
 
-def _build_countdown_display(pico_graphics: PicoGraphics, tick_scheduler: TickScheduler) -> countdown.Display:
+def _build_countdown_display(geometry: ring.Geometry, tick_scheduler: TickScheduler) -> countdown.Display:
     buzzer = ExplorerBuzzer()
     timer = CountdownTimer(
         on_done=buzzer.play_alert,
@@ -114,12 +112,7 @@ def _build_countdown_display(pico_graphics: PicoGraphics, tick_scheduler: TickSc
     )
     return countdown.Display(
         renderer=ring.Renderer(
-            geometry=ring.Geometry(
-                pico_graphics=pico_graphics,
-                font=config.FONT,
-                font_height=config.FONT_HEIGHT_PX,
-                text_scale=config.TEXT_SCALE,
-            ),
+            geometry=geometry,
             colors=ring.Colors(
                 background=BLACK,
                 ring=ORANGE,
@@ -133,6 +126,7 @@ def _build_countdown_display(pico_graphics: PicoGraphics, tick_scheduler: TickSc
 
 def _build_sensors_display(
     pico_graphics: PicoGraphics,
+    ui_scale: int,
     tick_scheduler: TickScheduler,
     bme690_reader: PimoroniBME690,
     time_service: TimeService,
@@ -141,8 +135,7 @@ def _build_sensors_display(
         pico_graphics=pico_graphics,
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
-        value_text_scale=config.TEXT_SCALE,
-        label_text_scale=_SECONDARY_TEXT_SCALE,
+        ui_scale=ui_scale,
         tick_period_ms=tick_scheduler.tick_period_ms,
     )
     history = SampleHistory(
@@ -172,14 +165,15 @@ def _calendar_stream_types() -> tuple[tuple[tuple[int, int, bytes], int], ...]:
     ) + ((_icons_data.GLYPH_FLOWER, STREAM_GREEN),) * len(config.POLLEN_THRESHOLDS)
 
 
-def _build_calendar_geometry(pico_graphics: PicoGraphics) -> calendar.Geometry:
+def _build_calendar_geometry(pico_graphics: PicoGraphics, ui_scale: int) -> calendar.Geometry:
+    types = _calendar_stream_types()
     return calendar.Geometry(
         pico_graphics=pico_graphics,
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
-        header_text_scale=config.TEXT_SCALE,
-        label_text_scale=_SECONDARY_TEXT_SCALE,
-        glyph_width=max(glyph[0] for glyph, _ in _calendar_stream_types()),
+        ui_scale=ui_scale,
+        glyph_width=max(glyph[0] for glyph, _ in types),
+        glyph_height=max(glyph[1] for glyph, _ in types),
     )
 
 
@@ -223,22 +217,36 @@ def _build_calendar_display(
 def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callback, arg) -> None
     """Compose the services and displays.
 
-    Blocks through the initial WiFi connect and NTP sync, raising
-    ``RuntimeError`` if either fails.  The returned app's ``tick_scheduler`` is
-    not yet started.
+    Blocks through the initial WiFi connect and NTP sync.  Raises
+    ``RuntimeError`` if ``config.UI_SCALE`` isn't a positive integer, a view's
+    layout doesn't fit the panel, or the connect or sync fails.  The returned
+    app's ``tick_scheduler`` is not yet started.
     """
+    ui_scale = config.UI_SCALE
+    if type(ui_scale) is not int or ui_scale < 1:
+        raise RuntimeError("config.UI_SCALE must be a positive integer")
     status_display = StatusDisplay(
         pico_graphics=pico_graphics,
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
-        text_scale=config.TEXT_SCALE,
+        ui_scale=ui_scale,
         background=BLACK,
         foreground=WHITE,
         subtext_color=GRAY,
+        widest_text="edit & reboot",
     )
 
     # Fail fast, before the network boot.
     _validate_sensor_bands_or_halt(status_display)
+    calendar_geometry = _build_calendar_geometry(pico_graphics, ui_scale)
+    ring_geometry = ring.Geometry(
+        pico_graphics=pico_graphics,
+        font=config.FONT,
+        font_height=config.FONT_HEIGHT_PX,
+        ui_scale=ui_scale,
+        center_texts=countdown.LABELS,
+        side_texts=countdown.SIDE_TEXTS,
+    )
 
     tick_scheduler = TickScheduler()
     time_service = TimeService(
@@ -255,7 +263,7 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
         prsr_offset_hpa=config.BME690_PRSR_OFFSET_HPA,
         read_period_ms=config.BME690_READ_PERIOD_MS,
     )
-    sensors_display = _build_sensors_display(pico_graphics, tick_scheduler, bme690_reader, time_service)
+    sensors_display = _build_sensors_display(pico_graphics, ui_scale, tick_scheduler, bme690_reader, time_service)
 
     wifi_client = WifiClient()
     network_service = NetworkService(
@@ -277,7 +285,6 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
     )
 
     http_client = HttpClient(wifi_client, config.HTTP_TIMEOUT_SEC)
-    calendar_geometry = _build_calendar_geometry(pico_graphics)
     stream_event_cap = _stream_event_cap(calendar_geometry)
     openmeteo_service = OpenMeteoService(
         latitude=config.LATITUDE,
@@ -294,7 +301,7 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
         tick_scheduler=tick_scheduler,
     )
 
-    countdown_display = _build_countdown_display(pico_graphics, tick_scheduler)
+    countdown_display = _build_countdown_display(ring_geometry, tick_scheduler)
     # Warnings tie in this order: precipitation, UV, AQI, then each pollen species as configured.
     calendar_display = _build_calendar_display(
         calendar_geometry, time_service, openmeteo_service.build_streams(), openmeteo_service.refresh_failed

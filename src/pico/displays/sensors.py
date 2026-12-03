@@ -23,6 +23,7 @@ from displays.palette import (
 )
 from displays.shared import _icons_data, icons_p4
 from displays.shared.header import MONTH_NAMES, WEEKDAY_NAMES, WIDEST_MDAY_TEXT, WIDEST_TIME_TEXT
+from displays.typography import LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
 from services.sample_history import MISSING, SampleHistory
 
 
@@ -31,7 +32,7 @@ _GUTTER_PX = const(3)
 # Every gap between neighbouring texts, icons and graphs, in a quadrant or the badge, and from a text or icon to the
 # panel edge or the gutter.
 _MARGIN_PX = const(8)
-_ICON_SCALE = const(2)
+_ICON_ROW_PX = const(28)
 # bitmap8's bottom cell row holds only descenders, which values, times and weekday names never use.
 _DESCENDER_ROWS = const(1)
 # Black space between the smallest disc that holds every badge line and the ring.
@@ -172,6 +173,19 @@ def _graph_bounds(lo: int, hi: int, min_span: int) -> tuple[int, int]:
     return lo - pad, lo + span + pad
 
 
+def _graph_axis(lo: int, hi: int, min_span: int, height: int) -> tuple[int, int, int]:
+    """Return the lower bound, span and sample shift for signed 32-bit plotting at ``height`` pixels."""
+    lo, hi = _graph_bounds(lo, hi, min_span)
+    shift = 0
+    # The largest numerator is at most span * (height - 1) + span // 2, including rounding.
+    limit = 0x7fffffff // height
+    while hi - lo > limit:
+        lo >>= 1
+        hi >>= 1
+        shift += 1
+    return lo, hi - lo, shift
+
+
 def _units(decimals: int, log_scale: bool) -> int:
     """Return how many sample steps make one unit of a metric shown with ``decimals`` places, or one natural log on a
     log scale."""
@@ -219,10 +233,10 @@ def _format_badge(local_epoch: int) -> tuple[str, str, str]:
     )
 
 
-def _split(size: int) -> tuple[tuple[int, int], tuple[int, int]]:
+def _split(size: int, gutter: int) -> tuple[tuple[int, int], tuple[int, int]]:
     """Return the ``(start, length)`` spans either side of the central gutter; the first takes the odd pixel."""
-    first = (size - _GUTTER_PX + 1) // 2
-    return ((0, first), (first + _GUTTER_PX, size - first - _GUTTER_PX))
+    first = (size - gutter + 1) // 2
+    return ((0, first), (first + gutter, size - first - gutter))
 
 
 def _place(start: int, length: int, from_end: bool, offset: int, size: int) -> int:
@@ -235,9 +249,10 @@ def _place(start: int, length: int, from_end: bool, offset: int, size: int) -> i
 class Geometry:
     """Pixel layout shared by the Sensors view's quadrants and badge, and the shape of their history.
 
-    The panel splits into four quadrants around a date and time badge.  Each graph column shows one history
-    sample: ``graph_columns`` is the widest graph's count, and ``ticks_per_commit`` makes the narrowest graph's
-    columns stand for at least 24 h.  Raises ``RuntimeError`` if the font and scales leave no room for a graph.
+    The panel splits into four quadrants around a date and time badge.  Each graph column shows one history sample
+    in ``column_width`` px, under a graph line ``line_thickness`` px thick.  ``graph_columns`` is the widest graph's
+    count of columns, and ``ticks_per_commit`` makes the narrowest graph's whole columns stand for at least 24 h.
+    Raises ``RuntimeError`` if a graph or icon cannot fit.
     """
 
     def __init__(
@@ -245,18 +260,24 @@ class Geometry:
         pico_graphics: PicoGraphics,
         font: str,
         font_height: int,
-        value_text_scale: int,
-        label_text_scale: int,
+        ui_scale: int,
         tick_period_ms: int,
     ) -> None:
         self.pico_graphics = pico_graphics
         self.font = font
+        value_text_scale = LARGE_TEXT_SCALE * ui_scale
+        label_text_scale = SMALL_TEXT_SCALE * ui_scale
         self.value_text_scale = value_text_scale
         self.label_text_scale = label_text_scale
         width, height = pico_graphics.get_bounds()
         pico_graphics.set_font(font)
-        self.col_spans = _split(width)
-        self.row_spans = _split(height)
+        self.col_spans = _split(width, _GUTTER_PX * ui_scale)
+        self.row_spans = _split(height, _GUTTER_PX * ui_scale)
+        self.margin = _MARGIN_PX * ui_scale
+        self.column_width = ui_scale
+        self.line_thickness = ui_scale
+        self.badge_ring_width = _BADGE_RING_PX * ui_scale
+        self.badge_border_width = _BADGE_BORDER_PX * ui_scale
 
         ink_rows = font_height - _DESCENDER_ROWS
         self.value_width = pico_graphics.measure_text(_WIDEST_VALUE_TEXT, scale=value_text_scale)
@@ -270,23 +291,26 @@ class Geometry:
         self.label_ink_height = ink_rows * label_text_scale
         # The whole cell, since "warming..." descends.
         self.range_height = font_height * label_text_scale
-        self.icon_height = _ICON_SCALE * max(icon[1] for metric in _METRICS for icon in metric[1])
+        self.icon_height = _ICON_ROW_PX * ui_scale
+        self.icon_scale = self.icon_height // max(metric[1][0][1] for metric in _METRICS)
+        if self.icon_scale < 1:
+            raise RuntimeError("sensors geometry: band icon taller than its row")
 
         # Offsets from a quadrant's gutter edge; the margins are measured to ink.  The graph takes the height left over.
-        self.value_offset = _MARGIN_PX + self.icon_height + _MARGIN_PX
-        self.range_offset = self.value_offset + self.value_height + _MARGIN_PX
-        self.graph_offset = self.range_offset + self.label_ink_height + _MARGIN_PX
+        self.value_offset = self.icon_height + 2 * self.margin
+        self.range_offset = self.value_offset + self.value_height + self.margin
+        self.graph_offset = self.range_offset + self.label_ink_height + self.margin
         self.graph_height = min(self.row_spans[0][1], self.row_spans[1][1]) - self.graph_offset
-        if self.graph_height < 1:
+        narrowest = min(self.col_spans[0][1], self.col_spans[1][1]) // self.column_width
+        if self.graph_height < self.line_thickness or narrowest < 1:
             raise RuntimeError("sensors geometry: no room for graph (font/scale too large)")
 
-        self.graph_columns = max(self.col_spans[0][1], self.col_spans[1][1])
-        narrowest = min(self.col_spans[0][1], self.col_spans[1][1])
-        self.ticks_per_commit = -(-(_HISTORY_MS // tick_period_ms) // narrowest)
+        self.graph_columns = max(self.col_spans[0][1], self.col_spans[1][1]) // self.column_width
+        self.ticks_per_commit = -(-_HISTORY_MS // (tick_period_ms * narrowest))
 
-        self._place_badge(font_height, width // 2, height // 2)
+        self._place_badge(font_height, _BADGE_PADDING_PX * ui_scale, width // 2, height // 2)
 
-    def _place_badge(self, font_height: int, x_center: int, y_center: int) -> None:
+    def _place_badge(self, font_height: int, padding: int, x_center: int, y_center: int) -> None:
         self.x_center = x_center
         self.y_center = y_center
         measure_text = self.pico_graphics.measure_text
@@ -303,10 +327,10 @@ class Geometry:
 
         label_ink_height = self.label_ink_height
         # Centres the lines' ink plus the date's descenders.
-        block_height = 2 * label_ink_height + self.value_height + 2 * _MARGIN_PX + _DESCENDER_ROWS * label_scale
+        block_height = 2 * label_ink_height + self.value_height + 2 * self.margin + _DESCENDER_ROWS * label_scale
         weekday_y = y_center - block_height // 2
-        time_y = weekday_y + label_ink_height + _MARGIN_PX
-        date_y = time_y + self.value_height + _MARGIN_PX
+        time_y = weekday_y + label_ink_height + self.margin
+        date_y = time_y + self.value_height + self.margin
         # Each line's text is centred in the rectangle its widest text needs; only the date descends.
         self.badge_rects = (
             (x_center - weekday_width // 2, weekday_y, weekday_width, label_ink_height),
@@ -325,7 +349,7 @@ class Geometry:
         inner_r = 0
         while inner_r * (inner_r + 1) <= reach_sq:
             inner_r += 1
-        self.badge_r = inner_r + _BADGE_PADDING_PX + _BADGE_RING_PX + _BADGE_BORDER_PX
+        self.badge_r = inner_r + padding + self.badge_ring_width + self.badge_border_width
 
 
 def _check_layout(
@@ -440,33 +464,34 @@ class _Quadrant:
         self._y = y
         self._width = width
         self._height = height
-        if len(samples) < width:
+        self._columns = width // geom.column_width
+        if len(samples) < self._columns:
             raise ValueError("sensors: the history holds fewer samples than a graph has columns")
         right = col == 1
         # Offsets run from the gutter, which is a top quadrant's bottom edge.
         top = row == 0
         value_rect = (
-            _place(x, width, right, _MARGIN_PX, geom.value_width),
+            _place(x, width, right, geom.margin, geom.value_width),
             _place(y, height, top, geom.value_offset, geom.value_height),
             geom.value_width,
             geom.value_height,
         )
         range_rect = (
-            _place(x, width, right, _MARGIN_PX, geom.range_width),
+            _place(x, width, right, geom.margin, geom.range_width),
             _place(y, height, top, geom.range_offset, geom.label_ink_height),
             geom.range_width,
             geom.range_height,
         )
         icon = self._icons[0]
-        self._icon_width = icon[0] * _ICON_SCALE
-        self._icon_height = icon[1] * _ICON_SCALE
+        self._icon_width = icon[0] * geom.icon_scale
+        self._icon_height = icon[1] * geom.icon_scale
         unit_width = self._unit[0] * geom.label_text_scale
         unit_height = self._unit[1] * geom.label_text_scale
-        self._icon_x = _place(x, width, right, _MARGIN_PX, self._icon_width)
+        self._icon_x = _place(x, width, right, geom.margin, self._icon_width)
         self._icon_y = _place(
-            y, height, top, _MARGIN_PX + (geom.icon_height - self._icon_height) // 2, self._icon_height
+            y, height, top, geom.margin + (geom.icon_height - self._icon_height) // 2, self._icon_height
         )
-        self._unit_x = _place(x, width, right, _MARGIN_PX + self._icon_width + _MARGIN_PX, unit_width)
+        self._unit_x = _place(x, width, right, 2 * geom.margin + self._icon_width, unit_width)
         self._unit_y = self._icon_y + (self._icon_height - unit_height) // 2
         self._graph_y = _place(y, height, top, geom.graph_offset, geom.graph_height)
         _check_layout(
@@ -542,7 +567,7 @@ class _Quadrant:
             gfx = self._gfx
             gfx.set_pen(self._field)
             gfx.rectangle(self._icon_x, self._icon_y, self._icon_width, self._icon_height)
-            icons_p4.draw_icon(gfx, icon, self._icon_x, self._icon_y, _ICON_SCALE)
+            icons_p4.draw_icon(gfx, icon, self._icon_x, self._icon_y, self._geom.icon_scale)
             self._icon = icon
             drew = True
         if self._value_cell.write(text, pen):
@@ -594,7 +619,7 @@ class _Quadrant:
         samples = self._samples
         missing = int(MISSING)
         end = int(len(samples))
-        first = end - int(self._width)
+        first = end - int(self._columns)
         lo = missing
         hi = missing
         for i in range(first, end):
@@ -608,22 +633,24 @@ class _Quadrant:
         if hi == missing:
             return
 
-        bounds = _graph_bounds(lo, hi, self._min_span)
+        column_width = int(self._geom.column_width)
+        line_thickness = int(self._geom.line_thickness)
+        height = int(self._geom.graph_height)
+        bounds = _graph_axis(lo, hi, self._min_span, height)
         lo = int(bounds[0])
-        span = int(bounds[1]) - lo
-        top_y = int(self._graph_y)
-        bottom_y = top_y + int(self._geom.graph_height) - 1
-        # Viper ints are 32-bit, so span * graph height must stay below 2**31 for the y products below.
-        x = int(self._x) - first
+        span = int(bounds[1])
+        shift = int(bounds[2])
+        travel = height - line_thickness
+        bottom_y = int(self._graph_y) + travel
+        x = int(self._x) + int(self._width) - end * column_width
         gfx = self._gfx
         # All fills, then the whole line, so each pen is set once.
         gfx.set_pen(self._shade)
         for i in range(first, end):
             sample = int(samples[i])
             if sample != missing:
-                # The point sits (sample - lo) / span of the way up from bottom_y to top_y, rounded half up.
-                y = bottom_y - ((sample - lo) * (bottom_y - top_y) + (span >> 1)) // span
-                gfx.rectangle(x + i, y, 1, bottom_y - y + 1)
+                y = bottom_y - (((sample >> shift) - lo) * travel + (span >> 1)) // span
+                gfx.rectangle(x + i * column_width, y, column_width, bottom_y - y + line_thickness)
         gfx.set_pen(DARK_GRAY)
         prev_y = -1
         # Oldest first, so each column's line reaches back to the previous column's point.
@@ -632,7 +659,7 @@ class _Quadrant:
             if sample == missing:
                 prev_y = -1
             else:
-                y = bottom_y - ((sample - lo) * (bottom_y - top_y) + (span >> 1)) // span
+                y = bottom_y - (((sample >> shift) - lo) * travel + (span >> 1)) // span
                 line_top_y = y
                 line_bottom_y = y
                 if prev_y >= 0:
@@ -640,7 +667,9 @@ class _Quadrant:
                         line_top_y = prev_y
                     else:
                         line_bottom_y = prev_y
-                gfx.rectangle(x + i, line_top_y, 1, line_bottom_y - line_top_y + 1)
+                gfx.rectangle(
+                    x + i * column_width, line_top_y, column_width, line_bottom_y - line_top_y + line_thickness
+                )
                 prev_y = y
 
 
@@ -694,11 +723,11 @@ class Display(_Display):
         r = geom.badge_r
         gfx.set_pen(BLACK)
         gfx.circle(geom.x_center, geom.y_center, r)
-        r -= _BADGE_BORDER_PX
+        r -= geom.badge_border_width
         gfx.set_pen(DARK_GRAY)
         gfx.circle(geom.x_center, geom.y_center, r)
         gfx.set_pen(BLACK)
-        gfx.circle(geom.x_center, geom.y_center, r - _BADGE_RING_PX)
+        gfx.circle(geom.x_center, geom.y_center, r - geom.badge_ring_width)
         for cell in self._badge_cells:
             cell.forget()
         self._last_reading = None

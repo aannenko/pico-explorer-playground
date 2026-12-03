@@ -44,12 +44,16 @@ def header_fits(pico_graphics: PicoGraphics, font: str, text_scale: int, width: 
     ``header_date_x`` does.
     """
     date_x = header_date_x(pico_graphics, font, text_scale)
-    widest_date = (
+    return date_x + pico_graphics.measure_text(widest_date(pico_graphics, text_scale), scale=text_scale) <= width
+
+
+def widest_date(pico_graphics: PicoGraphics, text_scale: int) -> str:
+    """Return a widest date for the selected bitmap8 font."""
+    return (
         widest_name(pico_graphics, WEEKDAY_NAMES, text_scale)
         + " " + WIDEST_MDAY_TEXT + " "
         + widest_name(pico_graphics, MONTH_NAMES, text_scale)
     )
-    return date_x + pico_graphics.measure_text(widest_date, scale=text_scale) <= width
 
 
 def widest_name(pico_graphics: PicoGraphics, names: str, text_scale: int) -> str:

@@ -69,8 +69,7 @@ def _build_sensors(panel: _Panel, clock: _Clock) -> sensors.Display:
         pico_graphics=panel,
         font=_SENSORS_FONT,
         font_height=8,
-        value_text_scale=3,
-        label_text_scale=2,
+        ui_scale=1,
         tick_period_ms=500,
     )
     reader = _Reader()
@@ -91,7 +90,7 @@ def _build_sensors(panel: _Panel, clock: _Clock) -> sensors.Display:
 def _build_countdown(panel: _Panel, timer: CountdownTimer) -> countdown.Display:
     return countdown.Display(
         renderer=ring.Renderer(
-            geometry=ring.Geometry(pico_graphics=panel, font=_COUNTDOWN_FONT, font_height=8, text_scale=3),
+            geometry=ring.Geometry(panel, _COUNTDOWN_FONT, 8, 1, countdown.LABELS, ("-00:00:00", "Paused", "Done!")),
             colors=ring.Colors(background=0, ring=1, primary_text=2, secondary_text=3),
         ),
         countdown_timer=timer,
@@ -104,9 +103,9 @@ def _build_calendar(panel: _Panel, clock: _Clock) -> calendar.Display:
             pico_graphics=panel,
             font=_CALENDAR_FONT,
             font_height=8,
-            header_text_scale=3,
-            label_text_scale=2,
+            ui_scale=1,
             glyph_width=8,
+            glyph_height=8,
         ),
         streams=[((8, 8, bytes(32)), 0, lambda now_utc: [create_event("WORK", _NOW_SEC - 600, 4 * 3600)])],
         get_utc_time=clock.now,

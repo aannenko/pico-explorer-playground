@@ -16,7 +16,8 @@ from micropython import const
 
 FONT = "bitmap8"
 FONT_HEIGHT_PX = const(8)
-TEXT_SCALE = const(3)
+# Whole-UI multiplier. Use 1 for the Explorer's 240x240 bitmap8 layout; larger panels may fit 2 or more.
+UI_SCALE = const(1)
 
 # WiFi credentials — override these in ``config.py``.  Booting with the
 # placeholder defaults will fail at WiFi connect time.

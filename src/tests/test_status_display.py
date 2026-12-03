@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from displays.status import StatusDisplay
+from _fakes import FakePicoGraphics as BitmapPanel, assert_first_frame, bitmap8_width
 
 
 class FakePicoGraphics:
@@ -39,10 +40,11 @@ def _mk_display(width: int = 240, height: int = 240) -> tuple[StatusDisplay, Fak
         pico_graphics=gfx,
         font="bitmap6",
         font_height=6,
-        text_scale=3,
+        ui_scale=1,
         background=0,
         foreground=1,
         subtext_color=2,
+        widest_text="edit & reboot",
     )
     gfx.calls.clear()
     return display, gfx
@@ -89,3 +91,29 @@ def test_precomputed_y_positions() -> None:
     assert display._text_y == 102
     # subtext_y = (240 // 2) + 5 = 125
     assert display._subtext_y == 125
+
+
+def _bitmap_status(panel, scale):
+    return StatusDisplay(panel, "bitmap8", 8, scale, 0, 1, 2, widest_text="edit & reboot")
+
+
+def test_status_first_frame_matches_explorer() -> None:
+    panel = BitmapPanel()
+    display = _bitmap_status(panel, 1)
+    panel.calls.clear()
+    display.show("Bad config", "edit & reboot")
+    assert_first_frame(panel, "5c1dc5c776694e34e673", "3842a648874b02a3d137", "9ee616f4ee65af0b1f3d")
+
+
+def test_scaled_status_centers_both_lines_at_exact_fit() -> None:
+    width = bitmap8_width("edit & reboot", 6)
+    # Center=57; one more pixel below center than above. Second row ends at 57+10+48.
+    panel = BitmapPanel(width, 115)
+    _bitmap_status(panel, 2).show("Bad config", "edit & reboot")
+    assert [call for call in panel.calls if call[0] == "text"] == [
+        ("text", ("Bad config", (width - bitmap8_width("Bad config", 6)) // 2, 9), {"scale": 6}),
+        ("text", ("edit & reboot", 0, 67), {"scale": 6}),
+    ]
+    for w, h in ((width - 1, 115), (width, 114)):
+        with pytest.raises(RuntimeError, match="(?i)status"):
+            _bitmap_status(BitmapPanel(w, h), 2)

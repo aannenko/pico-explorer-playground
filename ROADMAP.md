@@ -10,6 +10,10 @@ The planned features below are goals, not commitments.
 - **Countdown timer** — preset timers sound a buzzer even when another view is open.
 - **Calendar** — shows ongoing and upcoming events in one agenda: local waste
   pickups and Open-Meteo warnings for precipitation, UV, air quality and pollen.
+- **[Integer UI scaling](README.md#integer-ui-scaling)** — one whole-number
+  setting scales bitmap text, pixel art, spacing and graphs across views.
+  Each view checks at boot that its layout fits. A larger panel still
+  needs its own driver and framebuffer budget.
 
 ## Partially implemented
 
@@ -36,16 +40,17 @@ departures only; it cannot report delays.
 
 ## Planned
 
+- **Pimoroni Presto** — run the app on the Presto's 4" 480 × 480 panel at
+  `UI_SCALE = 2`, drawn at native resolution rather than pixel-doubled. The
+  port also needs the Presto's display setup and a present step, as its
+  `PicoGraphics.update()` doesn't reach the panel; touch zones for the four
+  button actions; the board's buzzer and I²C pins; and runtime detection of
+  the board, its panel and the BME690.
+
 - **Web configuration** — let users define timers through a web page served
   by the Pico. A one-shot timer creates one event; a recurring timer creates
   a sequence of events on a schedule, such as daily or weekly. Users could
   define their own calendar streams this way, for example a work schedule.
-
-- **Integer UI scaling** — use one whole-number scale factor across views so
-  bitmap text and pixel-art icons stay crisp on larger panels, including the
-  planned e-ink screen. Each view should check at startup that its layout fits.
-  The [scaling plan](src/docs/ui-scaling-plan.md) lists what already scales,
-  what needs to change and which decisions remain open.
 
 ## Deferred
 

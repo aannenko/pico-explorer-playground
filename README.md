@@ -32,6 +32,25 @@ These 240 × 240 previews use the app's drawing code and sample data.
   changed.  It runs `src\.venv`'s Python if there is one, else
   `python`; either needs Pillow from `src/requirements.txt`.
 
+### Integer UI scaling
+
+`config_defaults.py` has a field `UI_SCALE`, it controls how large the UI is.
+Leave `UI_SCALE = 1` on the Explorer. For a larger panel, set a positive
+integer such as `UI_SCALE = 2` in `src/pico/config.py` and reboot. This
+scales the whole bitmap8 layout, not just the text. An old `TEXT_SCALE`
+override is ignored with a warning; remove it rather than copying its value.
+At `UI_SCALE = 1`, primary text still uses bitmap8 scale 3 and labels scale 2.
+
+Each view checks its layout at startup. Extra width goes to Calendar fields
+and Sensors graphs; extra height can fit more agenda slots. A graph sample
+and its trace are each `UI_SCALE` pixels wide or thick. The newest sample
+stays at the right edge, even when a partial column is left over.
+
+Scaling does not add a panel driver. In particular, an 800 × 480 4-bit
+framebuffer alone needs 192,000 bytes, more than the Pico W's available
+MicroPython heap on the supported firmware. An e-ink port also needs a
+suitable palette and refresh policy.
+
 ## Setup
 
 1. Install a recent Pimoroni MicroPython build on the Pico

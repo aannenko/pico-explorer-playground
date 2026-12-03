@@ -6,6 +6,8 @@ from array import array
 from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
+from displays.typography import LARGE_TEXT_SCALE
+
 RING_SEGMENTS = const(120)
 SEGMENT_ANGLE_DEG = const(360 // RING_SEGMENTS)
 
@@ -33,14 +35,19 @@ class Colors:
 
 
 class Geometry:
-    """Pixel layout of the ring screen, with ``TEXT_*`` boxes that fit inside the ring."""
+    """Three large-text boxes inside a ring.
+
+    Raises ``RuntimeError`` unless each box fits its supplied single-line texts.
+    """
 
     def __init__(
         self,
         pico_graphics: PicoGraphics,
         font: str,
         font_height: int,
-        text_scale: int,
+        ui_scale: int,
+        center_texts: tuple[str, ...],
+        side_texts: tuple[str, ...],
     ) -> None:
         self.pico_graphics = pico_graphics
 
@@ -49,12 +56,37 @@ class Geometry:
         self.y_center = self.height // 2 + self.height % 2
 
         self.ring_thickness = min(self.width, self.height) // _RING_THICKNESS_DIVISOR
-        self.outer_circle_r = min(self.x_center, self.y_center) - _RING_OUTER_MARGIN_PX
+        self.outer_circle_r = min(self.x_center, self.y_center) - _RING_OUTER_MARGIN_PX * ui_scale
         self.inner_circle_r = self.outer_circle_r - self.ring_thickness
         self.outer_poly_r = self.outer_circle_r + 2
         self.inner_poly_r = self.inner_circle_r - 1
 
-        if max(self.x_center, self.y_center) + self.outer_poly_r <= 255:
+        self.font = font
+        text_scale = LARGE_TEXT_SCALE * ui_scale
+        self.text_scale = text_scale
+        self.text_height = font_height * text_scale
+        self.line_spacing = self.text_height // 2
+        side_offset = self.text_height // 2 + 2 * self.text_height
+        if self.inner_circle_r <= side_offset or self.ring_thickness < 1:
+            raise RuntimeError("ring geometry: no room for three lines")
+        self.max_text_center_width = int(math.sqrt(self.inner_circle_r**2 - (self.text_height // 2) ** 2)) * 2
+        self.max_text_above_center_width = int(math.sqrt(self.inner_circle_r**2 - side_offset**2)) * 2
+        pico_graphics.set_font(font)
+        for texts, width in (
+            (center_texts, self.max_text_center_width), (side_texts, self.max_text_above_center_width)
+        ):
+            if any(pico_graphics.measure_text(text, scale=text_scale) > width for text in texts):
+                raise RuntimeError("ring geometry: text wider than its erase box")
+        self.text_center_rect_x = (self.width - self.max_text_center_width) // 2
+        self.text_center_y = (self.height - self.text_height) // 2
+        self.text_above_center_rect_x = (self.width - self.max_text_above_center_width) // 2
+        self.text_above_center_y = self.text_center_y - self.text_height - self.line_spacing
+        self.text_below_center_y = self.text_center_y + self.text_height + self.line_spacing
+
+        coordinate_bound = max(self.x_center, self.y_center) + self.outer_poly_r
+        if coordinate_bound > 65535:
+            raise RuntimeError("ring geometry: vertices exceed 16-bit coordinates")
+        if coordinate_bound <= 255:
             typecode = "B"
             coordinate_bytes = 1
         else:
@@ -80,25 +112,6 @@ class Geometry:
             self.y_outer_vertices[i] = int(y_center + outer_r * sin)
             self.x_inner_vertices[i] = int(x_center + inner_r * cos)
             self.y_inner_vertices[i] = int(y_center + inner_r * sin)
-
-        self.font = font
-        self.text_scale = text_scale
-        self.text_height = font_height * text_scale
-        self.line_spacing = self.text_height // 2
-
-        self.max_text_center_width = int(math.sqrt(self.inner_circle_r**2 - (self.text_height // 2) ** 2) * 2)
-        self.max_text_center_width -= self.max_text_center_width % 2
-        self.text_center_rect_x = (self.width - self.max_text_center_width) // 2
-        self.text_center_y = (self.height - self.text_height) // 2
-
-        self.max_text_above_center_width = int(
-            math.sqrt(self.inner_circle_r**2 - (self.text_height // 2 + self.text_height * 2) ** 2) * 2
-        )
-        self.max_text_above_center_width -= self.max_text_above_center_width % 2
-        self.text_above_center_rect_x = (self.width - self.max_text_above_center_width) // 2
-        self.text_above_center_y = self.text_center_y - self.text_height - self.line_spacing
-
-        self.text_below_center_y = self.text_center_y + self.text_height + self.line_spacing
 
 
 class Renderer:

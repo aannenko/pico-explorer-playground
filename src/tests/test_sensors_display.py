@@ -22,7 +22,7 @@ from displays.palette import (
 from displays.shared import _icons_data as icons
 from services.sample_history import MISSING, SampleHistory
 
-from _fakes import FakePicoGraphics, bitmap8_width, circle_pixels
+from _fakes import FakePicoGraphics, assert_first_frame, bitmap8_width, circle_pixels
 from conftest import utc_epoch
 
 _NAN = float("nan")
@@ -71,6 +71,7 @@ def _history(
     press: list[float] | None = None,
     hum: list[float] | None = None,
     gas: list[float] | None = None,
+    capacity: int = _GRAPH_COLUMNS,
 ) -> SampleHistory:
     """A history committed from per-metric samples given newest first; a shorter list's older samples are NaN."""
     metrics = (
@@ -87,7 +88,7 @@ def _history(
         ]
     )
     history = SampleHistory(
-        lambda: sensors.encode_reading(next(readings)), metric_count=4, capacity=_GRAPH_COLUMNS, ticks_per_commit=1
+        lambda: sensors.encode_reading(next(readings)), metric_count=4, capacity=capacity, ticks_per_commit=1
     )
     for _ in range(count - 1):
         history.tick()
@@ -101,12 +102,14 @@ class _Rig:
         history: SampleHistory | None = None,
         reader: _Reader | None = None,
         now: int = _MONDAY_1308,
+        size: tuple[int, int] = (240, 240),
+        scale: int = 1,
     ) -> None:
-        self.gfx = FakePicoGraphics()
-        self.geom = sensors.Geometry(self.gfx, "bitmap8", 8, 3, 2, 500)
+        self.gfx = FakePicoGraphics(*size)
+        self.geom = sensors.Geometry(self.gfx, "bitmap8", 8, scale, 500)
         self.reader = reader or _Reader(reading)
         self.clock = _Clock(now)
-        self.history = history if history is not None else _history()
+        self.history = history if history is not None else _history(capacity=self.geom.graph_columns)
         self.display = sensors.Display(self.geom, self.reader.read, self.clock.now, self.history, _BANDS)
         self.gfx.calls.clear()
 
@@ -227,6 +230,117 @@ def test_geometry_matches_the_approved_design() -> None:
     assert geom.graph_height == 23
     assert geom.badge_rects == ((105, 87, 30, 14), (89, 109, 63, 21), (91, 138, 58, 16))
     assert geom.badge_r == 54
+    assert (geom.value_offset, geom.range_offset, geom.graph_offset) == (44, 73, 95)
+
+
+def test_sensors_first_frame_matches_explorer() -> None:
+    rig = _Rig()
+    rig.display.initialize()
+    assert_first_frame(rig.gfx, "3e28108e4e4df3b022e1", "fbac03f6cdd44f382713", "9986cde7164eec06559f")
+
+
+def test_scaled_quadrants_badge_icons_and_partial_value_erase(blits) -> None:
+    rig = _Rig(size=(480, 480), scale=2)
+    rig.display.initialize()
+    # Unlike doubling the old 119/118 spans, a 6px gutter splits 480 into two equal spans.
+    fields = [(x, y, w, h, pen) for x, y, w, h, pen in _rects(rig.gfx) if (w, h) == (237, 237)]
+    assert fields == [(0, 0, 237, 237, ORANGE), (243, 0, 237, 237, PINK),
+                      (0, 243, 237, 237, SKY), (243, 243, 237, 237, GREEN)]
+    assert rig.geom.badge_rects == ((210, 173, 60, 28), (177, 217, 126, 42), (182, 275, 116, 32))
+    circles = [(args, pen) for op, args, pen in _draws(rig.gfx) if op == "circle"]
+    # The minimal integer circle, inclusive raster margin, and 10px padding give 99, not 2*50.
+    assert circles == [((240, 240, 107), BLACK), ((240, 240, 103), DARK_GRAY), ((240, 240, 99), BLACK)]
+    assert (icons.ICON_THERMO_GREEN, 16, 165, 4) in blits
+    assert (icons.UNIT_CELSIUS, 72, 179, 4) in blits
+    assert (icons.ICON_MASK_GREEN, 412, 259, 4) in blits
+    assert ("1013", 464 - bitmap8_width("1013", 6), 107, 6, BLACK) in _texts(rig.gfx)
+    assert ("45.0..49.0", 16, 389, 4, DARK_GRAY) in _texts(rig.gfx)
+
+    rig.gfx.calls.clear()
+    blits.clear()
+    rig.reader.reading = (20.2, *_READING[1:])
+    rig.display.render()
+    assert blits == []
+    assert _rects(rig.gfx) == [(16, 107, 126, 42, ORANGE)]
+    assert _texts(rig.gfx) == [("20.2", 16, 107, 6, BLACK)]
+    assert rig.gfx.calls[-1] == ("update", (), {})
+
+
+@pytest.mark.parametrize(
+    "size, spans, graph_tops, capacity",
+    [((480, 480), ((0, 237), (243, 237)), (0, 433), 118),
+     ((481, 481), ((0, 238), (244, 237)), (1, 434), 119)],
+    ids=["square", "unequal-column-counts"],
+)
+def test_scaled_graphs_anchor_whole_samples_at_right_and_break_the_trace_at_missing(
+    size, spans, graph_tops, capacity, blits
+) -> None:
+    rig = _Rig(size=size, scale=2)
+    assert (rig.geom.graph_columns, rig.geom.graph_height, rig.geom.ticks_per_commit) == (capacity, 47, 1465)
+    for samples, (lo, hi) in zip(rig.history.samples, ((1000, 1500), (5000, 5500), (2000, 3000), (500000, 600000))):
+        # Physical small-int samples; low/high are wider than each metric's minimum plotting span.
+        for i in range(capacity):
+            samples[i] = MISSING
+        samples[0] = samples[1] = samples[-4] = samples[-1] = lo
+        samples[-3] = hi
+    rig.display.initialize()
+    rects = _rects(rig.gfx)
+    for i, shade in enumerate(_SHADES):
+        x, width = spans[i % 2]
+        top = graph_tops[i // 2]
+        end = x + width
+        oldest = x + width % 2  # only whole sample blocks; leave the remainder at the left
+        leading = [oldest, oldest + 2] if width // 2 == capacity else [oldest]
+        # With 8% padding, low/high sit 3/42 rows above the lowest mark in the 45-row travel.
+        low_y, high_y = top + 42, top + 3
+        fills = [(a, b, w, h) for a, b, w, h, pen in rects if pen == shade]
+        assert fills == [(a, low_y, 2, 5) for a in leading + [end - 8]] + [
+            (end - 6, high_y, 2, 44), (end - 2, low_y, 2, 5)]
+        trace = [(a, b, w, h) for a, b, w, h, pen in rects
+                 if pen == DARK_GRAY and x <= a < end and top <= b < top + 47]
+        assert trace == [(a, low_y, 2, 2) for a in leading + [end - 8]] + [
+            (end - 6, high_y, 2, 41), (end - 2, low_y, 2, 2)]
+
+
+def test_extreme_graph_axis_fits_native_signed_products_without_losing_pixel_resolution() -> None:
+    low, high, height = -1_000_000_000, 1_000_000_000, 480
+    origin, span, shift = sensors._graph_axis(low, high, 200, height)
+    assert shift > 0
+    assert span * (height - 1) + (span >> 1) <= 2**31 - 1
+    for sample in (low, low // 2, 0, high // 2, high):
+        row = (((sample >> shift) - origin) * (height - 1) + (span >> 1)) // span
+        # Independent ideal position for a 2e9 span padded by 8% at each end.
+        ideal = (sample + 1_160_000_000) * (height - 1) / 2_320_000_000
+        assert abs(row - ideal) <= 0.51
+    assert sensors._graph_axis(100, 200, 40, 47) == (92, 116, 0)
+
+
+def test_scaled_graph_requires_a_whole_column_and_trace_height() -> None:
+    def geometry(width, height):
+        return sensors.Geometry(FakePicoGraphics(width, height), "bitmap8", 8, 2, 500)
+
+    assert geometry(480, 390).graph_height == 2
+    for width, height in ((480, 389), (8, 480)):
+        with pytest.raises(RuntimeError, match="sensors geometry"):
+            geometry(width, height)
+
+
+def test_band_art_scale_uses_native_height_but_unit_scale_uses_text_height(monkeypatch, blits) -> None:
+    original = sensors._METRICS
+
+    def replace_bands(height):
+        art = (10, height, b"\x33" * (5 * height))
+        monkeypatch.setattr(sensors, "_METRICS", tuple((unit, (art,) * 4, *rest) for unit, _, *rest in original))
+        return art
+
+    art = replace_bands(20)
+    rig = _Rig(size=(480, 480), scale=2)
+    rig.display.initialize()
+    assert (art, 16, 173, 2) in blits  # 56px row: floor(56/20), 8px spare above and below
+    assert (icons.UNIT_CELSIUS, 52, 179, 4) in blits
+    replace_bands(57)
+    with pytest.raises(RuntimeError, match="sensors geometry"):
+        _Rig(size=(480, 480), scale=2)
 
 
 def test_texts_and_icons_keep_8_px_from_each_other_the_edges_and_the_gutter(blits) -> None:
@@ -282,9 +396,13 @@ def test_circle_fills_exactly_the_pixels_whose_squared_distance_is_under_r_times
         assert pixels == {(x, y) for x in range(-r, r + 1) for y in range(-r, r + 1) if x * x + y * y < r * (r + 1)}
 
 
-def test_value_scale_that_pushes_values_under_the_badge_is_refused() -> None:
-    gfx = FakePicoGraphics()
-    geom = sensors.Geometry(gfx, "bitmap8", 8, 4, 2, 500)
+def test_a_value_that_reaches_the_badge_is_refused() -> None:
+    class _WideValuePanel(FakePicoGraphics):
+        def measure_text(self, text: str, scale: int) -> int:
+            # As wide as at scale 4: the range still fits, so only the value can reach the badge.
+            return super().measure_text(text, 4 if text == sensors._WIDEST_VALUE_TEXT else scale)
+
+    geom = sensors.Geometry(_WideValuePanel(), "bitmap8", 8, 1, 500)
     with pytest.raises(RuntimeError, match="overlap or leave"):
         sensors.Display(geom, _Reader(_READING).read, lambda: 0, _history(), _BANDS)
 
@@ -295,7 +413,7 @@ def test_short_panel_leaves_no_room_for_a_graph() -> None:
             return (240, 160)
 
     with pytest.raises(RuntimeError, match="no room for graph"):
-        sensors.Geometry(_ShortPanel(), "bitmap8", 8, 3, 2, 500)
+        sensors.Geometry(_ShortPanel(), "bitmap8", 8, 1, 500)
 
 
 def test_check_layout_refuses_overlap_leaving_the_quadrant_or_the_badge() -> None:
@@ -641,7 +759,7 @@ def test_a_full_history_fed_by_the_reader_backfills_its_newest_gas_sample() -> N
 
 def test_a_history_shorter_than_a_graph_is_refused() -> None:
     gfx = FakePicoGraphics()
-    geom = sensors.Geometry(gfx, "bitmap8", 8, 3, 2, 500)
+    geom = sensors.Geometry(gfx, "bitmap8", 8, 1, 500)
     history = SampleHistory(_sampler(_Reader(_READING)), metric_count=4, capacity=118, ticks_per_commit=1)
     with pytest.raises(ValueError, match="fewer samples than a graph has columns"):
         sensors.Display(geom, _Reader(_READING).read, lambda: 0, history, _BANDS)

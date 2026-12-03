@@ -78,6 +78,8 @@ def _ink_box(art: tuple[int, int, bytes]) -> tuple[int, int, int, int]:
 
 
 def test_band_icons_are_trimmed_to_their_ink_and_share_a_size_per_metric() -> None:
+    # Widths may differ across metrics; one row budget must scale every band's native height alike.
+    assert len({icon[1] for _unit, band_icons, *_ in sensors._METRICS for icon in band_icons}) == 1
     for _unit, band_icons, *_rest in sensors._METRICS:
         assert len({icon[:2] for icon in band_icons}) == 1
         for icon in band_icons:

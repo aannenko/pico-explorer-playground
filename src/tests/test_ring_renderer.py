@@ -229,8 +229,8 @@ def test_invalid_text_position_is_ignored(position: int) -> None:
 
 def test_byte_coordinates_render_like_unsigned_short_coordinates() -> None:
     byte_panel, short_panel = FakePicoGraphics(), FakePicoGraphics()
-    byte_geom = Geometry(byte_panel, font="bitmap6", font_height=6, text_scale=3)
-    short_geom = Geometry(short_panel, font="bitmap6", font_height=6, text_scale=3)
+    byte_geom = Geometry(byte_panel, "bitmap6", 6, 1, ("12:34",), ("A", "B"))
+    short_geom = Geometry(short_panel, "bitmap6", 6, 1, ("12:34",), ("A", "B"))
     for name in ("x_outer_vertices", "y_outer_vertices", "x_inner_vertices", "y_inner_vertices"):
         assert getattr(byte_geom, name).typecode == "B"
         setattr(short_geom, name, array("H", getattr(short_geom, name)))

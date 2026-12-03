@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import json
+
 
 # bitmap8 advance widths for printable ASCII, index = ``ord(c) - 32``.  Read off
 # the device with ``measure_text(chr(c), scale=1)``, which returns a single
@@ -62,7 +65,7 @@ def circle_pixels(x_center: int, y_center: int, radius: int) -> set[tuple[int, i
 class FakePicoGraphics:
     """In-memory ``PicoGraphics`` substitute that records every draw call.
 
-    Sized to a 240×240 panel.  ``measure_text`` reproduces the firmware's
+    Defaults to a 240×240 panel.  ``measure_text`` reproduces the firmware's
     own formula, ``scale * (sum(glyph_widths) + len(text) - 1)``, against a
     glyph table measured on the device — so it is exact for any string at
     any scale rather than approximating.  It deliberately raises on
@@ -70,7 +73,8 @@ class FakePicoGraphics:
     test is least able to catch.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, width: int = 240, height: int = 240) -> None:
+        self._bounds = (width, height)
         self.calls: list[tuple[str, tuple, dict]] = []
 
     def set_pen(self, pen: int) -> None:
@@ -103,8 +107,15 @@ class FakePicoGraphics:
     def circle(self, x: int, y: int, r: int) -> None:
         self.calls.append(("circle", (x, y, r), {}))
 
+    def polygon(self, points) -> None:
+        # The Ring renderer reuses its single-segment vertex list.
+        self.calls.append(("polygon", (tuple(points),), {}))
+
+    def line(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        self.calls.append(("line", (x1, y1, x2, y2), {}))
+
     def get_bounds(self) -> tuple[int, int]:
-        return (240, 240)
+        return self._bounds
 
     def measure_text(self, text: str, scale: int) -> int:
         return bitmap8_width(text, scale)
@@ -112,3 +123,34 @@ class FakePicoGraphics:
     def create_pen(self, r: int, g: int, b: int) -> int:
         self.calls.append(("create_pen", (r, g, b), {}))
         return (r << 16) | (g << 8) | b
+
+
+def assert_first_frame(gfx: FakePicoGraphics, text: str, shapes: str, order: str) -> None:
+    """Compare the first paint to a capture from 2fbcfdcfd263aa7584bff15c6f0d1e0e36564b7e.
+
+    Switches of pen/font alone don't paint; instead, attach the effective pen and font to their
+    draws. Check text, primitives and global ordering separately to localize a changed frame.
+    The digests are the first 80 bits of SHA-256 of compact ASCII JSON for each section.
+    """
+    pen = font = None
+    paint = []
+    for op, args, kwargs in gfx.calls:
+        if op == "set_pen":
+            pen = args[0]
+        elif op == "set_font":
+            font = args[0]
+        elif op == "text":
+            paint.append((op, pen, font, *args, kwargs["scale"]))
+        elif op == "update":
+            paint.append((op,))
+        else:
+            paint.append((op, pen, *args))
+
+    assert paint[-1] == ("update",) and paint.count(("update",)) == 1
+    for name, entries, expected in (
+        ("text", [entry for entry in paint if entry[0] == "text"], text),
+        ("shapes", [entry for entry in paint if entry[0] != "text"], shapes),
+        ("paint order", paint, order),
+    ):
+        actual = hashlib.sha256(json.dumps(entries, separators=(",", ":")).encode("ascii")).hexdigest()[:20]
+        assert actual == expected, f"Changed {name} ({len(entries)} operations): {entries[:12]}"

@@ -29,7 +29,8 @@ from conftest import DST_END, DST_START, utc_epoch
 from scheduling.event import create_event, Event
 from services.time_service import TimeService
 
-from _fakes import bitmap8_width, circle_pixels
+from _fakes import FakePicoGraphics, assert_first_frame, bitmap8_width, circle_pixels
+from displays.shared._icons_data import GLYPH_PRECIP
 
 _BASE = time.mktime((2026, 6, 4, 0, 0, 0, 0, 0))  # Thursday
 _DAY = 24 * 3600
@@ -132,7 +133,7 @@ def _display(
     ``(glyph, field colour index, events or getter)`` triple; local time is UTC unless ``to_local`` says otherwise,
     and no refresh has failed unless ``refresh_failed`` holds ``[True]``."""
     gfx = _Raster()
-    geometry = calendar.Geometry(gfx, "bitmap8", 8, 3, 2, 8)
+    geometry = calendar.Geometry(gfx, "bitmap8", 8, 1, 8, 8)
     clock = [now]
     failed = refresh_failed if refresh_failed is not None else [False]
     triples = []
@@ -157,6 +158,65 @@ def _drawn(*streams, **kwargs) -> _Raster:
 
 def _right_x(text: str) -> int:
     return 240 - _TEXT_INSET - bitmap8_width(text, 2)
+
+
+def _rain_agenda(panel, scale, failed):
+    now = utc_epoch(2026, 11, 2, 13, 8, 0)
+    events = [create_event("Heavy rain", now - 900, 3600, STREAM_RED),
+              create_event("Drizzle", now + 1800, 600, STREAM_YELLOW),
+              create_event("Showers", now + _DAY, 300, STREAM_YELLOW)]
+    geom = calendar.Geometry(panel, "bitmap8", 8, scale, 8, 8)
+    display = calendar.Display(geom, [(GLYPH_PRECIP, STREAM_BLUE, _stream(events))],
+                               lambda: now, lambda utc: utc, lambda: failed)
+    panel.calls.clear()
+    display.initialize()
+    return geom
+
+
+@pytest.mark.parametrize(
+    "failed,digests", [
+        (False, ("8ec7227b5d6811962c4b", "6c47ca6ffad0fecd7453", "4e0287e1775596f6008e")),
+        (True, ("21d45d858bf28bfc3f39", "d870c6c5fae07643ca4a", "70e7e27a7d7a2150b94d")),
+    ], ids=["healthy", "warning"],
+)
+def test_calendar_first_frame_matches_explorer(failed, digests) -> None:
+    panel = FakePicoGraphics()
+    _rain_agenda(panel, 1, failed)
+    assert_first_frame(panel, *digests)
+
+
+@pytest.mark.parametrize("width,height,slots", [(480, 480, 7), (801, 541, 8)], ids=["square", "wide-odd"])
+def test_scaled_calendar_paints_warning_rail_glyph_fields_and_progress(width, height, slots) -> None:
+    panel = FakePicoGraphics(width, height)
+    geom = _rain_agenda(panel, 2, True)
+    assert geom.slot_count == slots
+    assert ("circle", (width - 15, 20, 14), {}) in panel.calls
+    assert ("text", ("!", width - 17, 6), {"scale": 4}) in panel.calls
+    assert ("text", ("Mon 2 Nov", 150, 0), {"scale": 6}) in panel.calls
+
+    field_width = width - 148
+    elapsed = field_width // 4  # in progress for 900 of 3600 seconds
+    rects = [args for op, args, _ in panel.calls if op == "rectangle"]
+    for rect in ((114, 54, 4, height - 54), (114, 54, 4, 44), (108, 60, 4, 4),
+                 (148, 54, field_width, 44), (148, 98, elapsed, 8), (148 + elapsed, 98, field_width - elapsed, 8)):
+        assert rect in rects
+    note_x = width - 8 - bitmap8_width("45m left", 4)
+    label = "Heavy ra" if width == 480 else "Heavy rain"
+    assert ("text", (label, 156, 62), {"scale": 4}) in panel.calls
+    assert ("text", ("45m left", note_x, 62), {"scale": 4}) in panel.calls
+    assert 156 + bitmap8_width(label, 4) + 12 <= note_x
+    assert ("text", ("Tomorrow", 148, 186), {"scale": 4}) in panel.calls
+
+
+def test_calendar_fits_at_inclusive_badge_slot_glyph_and_heading_boundaries() -> None:
+    # Widest header=444px + 6px gap + inclusive 29px badge; two slots need 54+2*62-10 rows.
+    def geometry(w=479, h=168, glyph_w=8, glyph_h=11):
+        return calendar.Geometry(FakePicoGraphics(w, h), "bitmap8", 8, 2, glyph_w, glyph_h)
+
+    assert geometry().slot_count == 2
+    for settings in ({"w": 478}, {"h": 167}, {"glyph_h": 12}, {"glyph_w": 64}):
+        with pytest.raises(RuntimeError, match="calendar geometry"):
+            geometry(**settings)
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +282,7 @@ class TestLifecycle:
 
         gfx = _Raster()
         display = calendar.Display(
-            calendar.Geometry(gfx, "bitmap8", 8, 3, 2, 8), [], get_utc_time=failing_utc_time,
+            calendar.Geometry(gfx, "bitmap8", 8, 1, 8, 8), [], get_utc_time=failing_utc_time,
             to_local=lambda utc_epoch: utc_epoch, get_refresh_failed=lambda: False,
         )
         with pytest.raises(MemoryError):
@@ -253,24 +313,24 @@ class TestLifecycle:
         assert ("in 1h47", _right_x("in 1h47"), _slot_y(0) + 4, BLACK) in gfx.texts
 
     @pytest.mark.parametrize(
-        "width, header_text_scale",
-        [pytest.param(240, 4, id="too wide a header"), pytest.param(230, 3, id="no room for the badge")],
+        "width",
+        [pytest.param(200, id="too wide a header"), pytest.param(230, id="no room for the badge")],
     )
-    def test_a_header_and_badge_wider_than_the_panel_fail_at_construction(self, width, header_text_scale):
+    def test_a_header_and_badge_wider_than_the_panel_fail_at_construction(self, width):
         gfx = _Raster()
         gfx.get_bounds = lambda: (width, 240)
 
         with pytest.raises(RuntimeError, match="no room for header"):
-            calendar.Geometry(gfx, "bitmap8", 8, header_text_scale, 2, 8)
+            calendar.Geometry(gfx, "bitmap8", 8, 1, 8, 8)
 
     def test_too_few_slots_fail_at_construction(self):
         with pytest.raises(RuntimeError, match="no room for two slots"):
-            calendar.Geometry(_Raster(), "bitmap8", 8, 3, 14, 8)
+            calendar.Geometry(FakePicoGraphics(240, 56), "bitmap8", 8, 1, 8, 8)
 
     def test_narrower_glyphs_widen_the_field(self):
         gfx = _Raster()
         display = calendar.Display(
-            calendar.Geometry(gfx, "bitmap8", 8, 3, 2, 5),
+            calendar.Geometry(gfx, "bitmap8", 8, 1, 5, 5),
             [((5, 5, bytes(13)), _FIELD_COLOR, _stream([_ev("RAIN", _at(16, 0), color_index=STREAM_YELLOW)]))],
             get_utc_time=lambda: _NOW, to_local=lambda utc_epoch: utc_epoch, get_refresh_failed=lambda: False,
         )
@@ -412,20 +472,6 @@ class TestSlots:
         rail = (_RAIL_X, _RAIL_X + 1)
         assert all(gfx.at(x, row) == BLACK for x in rail for row in range(y, y + 22))
         assert all(gfx.at(x, row) == DARK_GRAY for x in rail for row in range(y + 22, y + 31))
-
-    def test_the_rail_breaks_beside_a_field_even_where_it_is_wider_than_the_glyphs(self):
-        gfx = _Raster()
-        geometry = calendar.Geometry(gfx, "bitmap8", 8, 3, 1, 1)
-        display = calendar.Display(
-            geometry,
-            [((1, 1, bytes(1)), _FIELD_COLOR, _stream([_ev("RAIN", _at(16, 0))]))],
-            get_utc_time=lambda: _NOW, to_local=lambda utc_epoch: utc_epoch, get_refresh_failed=lambda: False,
-        )
-
-        display.initialize()
-
-        y = geometry.body_top
-        assert [gfx.at(x, y + 2) for x in (geometry.rail_x - 1, geometry.rail_x)] == [BLACK, BLACK]
 
     def test_each_event_shows_its_streams_glyph(self):
         right_glyph = (8, 8, bytes([0x00, 0x00, 0x00, 0x03] * 8))

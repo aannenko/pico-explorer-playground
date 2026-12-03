@@ -6,20 +6,13 @@ from array import array
 import pytest
 
 import displays.ring as ring
+from _fakes import FakePicoGraphics as FakeDisplay
 from displays.ring import Geometry, RING_SEGMENTS
-
-
-class FakeDisplay:
-    def __init__(self, width: int, height: int) -> None:
-        self._bounds = (width, height)
-
-    def get_bounds(self) -> tuple[int, int]:
-        return self._bounds
 
 
 def test_geometry_sets_expected_dimensions_and_ring_values() -> None:
     display = FakeDisplay(240, 240)
-    g = Geometry(display, font="bitmap6", font_height=6, text_scale=3)
+    g = Geometry(display, "bitmap8", 8, 1, ("2 hours",), ("Paused",))
 
     assert g.width == 240
     assert g.height == 240
@@ -35,7 +28,7 @@ def test_geometry_sets_expected_dimensions_and_ring_values() -> None:
 
 def test_geometry_center_rounds_up_for_odd_dimensions() -> None:
     display = FakeDisplay(241, 239)
-    g = Geometry(display, font="bitmap6", font_height=6, text_scale=3)
+    g = Geometry(display, "bitmap8", 8, 1, ("2 hours",), ("Paused",))
 
     assert g.x_center == 121
     assert g.y_center == 120
@@ -43,7 +36,7 @@ def test_geometry_center_rounds_up_for_odd_dimensions() -> None:
 
 def test_geometry_text_rects_are_even_and_centered() -> None:
     display = FakeDisplay(240, 240)
-    g = Geometry(display, font="bitmap6", font_height=6, text_scale=3)
+    g = Geometry(display, "bitmap6", 6, 1, ("2 hours",), ("Paused",))
 
     assert g.text_scale == 3
     assert g.text_height == 6 * g.text_scale
@@ -56,6 +49,43 @@ def test_geometry_text_rects_are_even_and_centered() -> None:
 
     assert 0 <= g.max_text_center_width <= g.width
     assert 0 <= g.max_text_above_center_width <= g.width
+
+
+def test_scaled_ring_keeps_its_margin_and_partial_erase_on_an_odd_wide_panel() -> None:
+    panel = FakeDisplay(801, 480)
+    geom = Geometry(panel, "bitmap8", 8, 2, ("2 hours",), ("-00:00:00",))
+    renderer = ring.Renderer(geom, ring.Colors(0, 9, 1, 2))
+    renderer.reset()
+    renderer.write_text(ring.TEXT_BELOW_CENTER, "-00:00:00")
+    renderer.clear_ring_segments(1)
+    renderer.clear_text(ring.TEXT_BELOW_CENTER)
+
+    assert [args for op, args, _ in panel.calls if op == "circle"] == [(401, 240, 236), (401, 240, 220)]
+    # Overdraw is physical +2/-1, not doubled; copied polygon keeps the original erase coordinates.
+    assert [args[0] for op, args, _ in panel.calls if op == "polygon"] == [
+        ((401, 2), (413, 2), (412, 21), (401, 21))
+    ]
+    x = (801 - panel.measure_text("-00:00:00", 6)) // 2
+    assert ("text", ("-00:00:00", x, 288), {"scale": 6}) in panel.calls
+    # Whole erase chord at dy=120: twice floor(sqrt(220**2-120**2)).
+    assert ("rectangle", (216, 288, 368, 48), {}) in panel.calls
+
+
+def test_ring_refuses_zero_chords_and_text_that_would_overrun_its_erase_box() -> None:
+    def geometry(width, height, center, side):
+        return Geometry(FakeDisplay(width, height), "bitmap8", 8, 1, (center,), (side,))
+
+    # At height 132 the inner radius equals the side-line offset. One more row gives "A" enough room.
+    with pytest.raises(RuntimeError, match="ring geometry"):
+        geometry(240, 132, "A", "A")
+    assert geometry(240, 133, "A", "A").max_text_above_center_width == 22
+    # The 195px side string would fit the *center* chord, but not its own 184px chord.
+    geometry(240, 240, "W" * 12, "W" * 10)
+    for center, side in (("W" * 13, "A"), ("A", "W" * 11)):
+        with pytest.raises(RuntimeError, match="ring geometry"):
+            geometry(240, 240, center, side)
+    with pytest.raises(RuntimeError, match="ring geometry"):
+        geometry(131072, 240, "A", "A")
 
 
 @pytest.mark.parametrize(
@@ -75,7 +105,7 @@ def test_geometry_storage_boundary_and_binary_initializers_preserve_coordinates(
 
     monkeypatch.setattr(ring, "array", make_array)
 
-    geom = Geometry(FakeDisplay(width, height), font="bitmap6", font_height=6, text_scale=3)
+    geom = Geometry(FakeDisplay(width, height), "bitmap8", 8, 1, ("2 hours",), ("Paused",))
 
     assert len(initializers) == 4
     for code, initializer in initializers:
