@@ -35,12 +35,14 @@ program_palette(PICO_GRAPHICS)
 import displays.sensors  # noqa: F401, E402
 
 from app import build_app  # noqa: E402
-from utilities.log import log_memory  # noqa: E402
 
 APP = build_app(PICO_GRAPHICS, micropython.schedule)
 
 gc.collect()
-log_memory("[boot] memory after the first frame:")
+
+print("[boot] memory after the first frame:")
+micropython.mem_info()
+micropython.qstr_info()
 
 APP.tick_scheduler.start()
 
