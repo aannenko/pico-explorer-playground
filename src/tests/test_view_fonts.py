@@ -75,14 +75,8 @@ def _build_sensors(panel: _Panel, clock: _Clock) -> sensors.Display:
     reader = _Reader()
     return sensors.Display(
         geometry=geom,
-        get_reading=reader.read,
         get_local_time=clock.now,
-        history=SampleHistory(
-            lambda: sensors.encode_reading(reader.read()),
-            metric_count=4,
-            capacity=geom.graph_columns,
-            ticks_per_commit=1,
-        ),
+        history=SampleHistory(reader.read, sensors.encode_reading, capacity=geom.graph_columns, ticks_per_commit=1),
         band_edges=((18.0, 25.0, 29.0), (1000.0, 1013.0, 1025.0), (30.0, 50.0, 70.0), (100.0, 200.0, 350.0)),
     )
 

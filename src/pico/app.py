@@ -139,15 +139,14 @@ def _build_sensors_display(
         tick_period_ms=tick_scheduler.tick_period_ms,
     )
     history = SampleHistory(
-        lambda: sensors.encode_reading(bme690_reader.read()),
-        metric_count=len(_SENSOR_BANDS_KEYS),
+        bme690_reader.read,
+        sensors.encode_reading,
         capacity=geometry.graph_columns,
         ticks_per_commit=geometry.ticks_per_commit,
     )
     tick_scheduler.register(history.tick)
     return sensors.Display(
         geometry=geometry,
-        get_reading=bme690_reader.read,
         get_local_time=time_service.now,
         history=history,
         band_edges=tuple(getattr(config, name) for name in _SENSOR_BANDS_KEYS),

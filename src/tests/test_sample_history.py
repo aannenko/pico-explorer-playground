@@ -18,16 +18,20 @@ class _FakeReader:
         self._reading = reading
 
 
+def _encode_numbers(reading: tuple) -> tuple[int, ...]:
+    return reading[:4]
+
+
 def _make(
     reader=None,
     *,
-    metric_count: int = 4,
+    encode_reading=_encode_numbers,
     capacity: int = 8,
     ticks_per_commit: int = 10,
 ) -> SampleHistory:
     return SampleHistory(
         (reader or _FakeReader()).read,
-        metric_count=metric_count,
+        encode_reading,
         capacity=capacity,
         ticks_per_commit=ticks_per_commit,
     )
@@ -42,7 +46,6 @@ def test_construction_commits_once_and_slots_no_commit_has_reached_hold_missing(
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"metric_count": 0}, "metric_count must be >= 1"),
         ({"capacity": 0}, "capacity must be >= 1"),
         ({"ticks_per_commit": 0}, "ticks_per_commit must be >= 1"),
     ],
@@ -113,15 +116,14 @@ def test_constructor_does_not_register_on_tick_scheduler() -> None:
     assert "scheduler" not in parameters
 
 
-def test_entries_beyond_metric_count_are_ignored() -> None:
-    h = SampleHistory(_FakeReader((1, 2, 3, 4, "Stable")).read, metric_count=3, capacity=2, ticks_per_commit=1)
-    assert len(h.samples) == 3
-    assert [metric[-1] for metric in h.samples] == [1, 2, 3]
+def test_the_first_encoded_reading_sets_the_metric_count() -> None:
+    h = _make(_FakeReader((1, 2, 3, 4, "Stable")), encode_reading=lambda reading: (reading[2], reading[0], reading[1]))
+    assert [metric[-1] for metric in h.samples] == [3, 1, 2]
 
 
 def test_a_single_slot_history_keeps_the_newest_sample() -> None:
     reader = _FakeReader((1, 0, 0, 0, "Stable"))
-    h = _make(reader, metric_count=1, capacity=1, ticks_per_commit=1)
+    h = _make(reader, encode_reading=lambda reading: reading[:1], capacity=1, ticks_per_commit=1)
     reader.set((2, 0, 0, 0, "Stable"))
     h.tick()
-    assert list(h.samples[0]) == [2]
+    assert [list(metric) for metric in h.samples] == [[2]]

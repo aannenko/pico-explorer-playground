@@ -677,16 +677,15 @@ class Display(_Display):
     """Sensors view: each BME690 reading in a colour quadrant with its band icon, 24 h range and graph, around a
     date and time badge.
 
-    ``history``'s sampler must return ``encode_reading`` of a reading.  ``band_edges`` holds each metric's three
-    ascending band edges, in ``get_reading()`` order.  Raises ``RuntimeError`` if ``geometry`` puts a quadrant's
-    elements over each other or the badge, or off the quadrant, and ``ValueError`` if ``history`` holds fewer than
-    ``geometry.graph_columns`` samples per metric.
+    ``history`` must encode its readings with ``encode_reading``.  ``band_edges`` holds each metric's three ascending
+    band edges, in reading order.  Raises ``RuntimeError`` if ``geometry`` puts a quadrant's elements over each other
+    or the badge, or off the quadrant, and ``ValueError`` if ``history`` holds fewer than ``geometry.graph_columns``
+    samples per metric.
     """
 
     def __init__(
         self,
         geometry: Geometry,
-        get_reading,  # () -> tuple[float, float, float, float, str]
         get_local_time,  # () -> int
         history: SampleHistory,
         band_edges: tuple[tuple[float, float, float], ...],
@@ -694,7 +693,6 @@ class Display(_Display):
         gfx = geometry.pico_graphics
         self._geom = geometry
         self._gfx = gfx
-        self._get_reading = get_reading
         self._get_local_time = get_local_time
         self._history = history
         self._quadrants = tuple(
@@ -746,7 +744,7 @@ class Display(_Display):
     def _draw_changes(self) -> bool:
         """Draw what changed since the last call; return whether anything was drawn."""
         drew = self._write_clock()
-        reading = self._get_reading()
+        reading = self._history.get_live_reading()
         commit_count = self._history.commit_count
         history_changed = commit_count != self._commit_count
         if history_changed or reading is not self._last_reading:

@@ -58,22 +58,20 @@ class _Clock:
         return self.now_sec
 
 
-def _sampler(reader: _Reader):  # -> () -> tuple[int, int, int, int]
-    return lambda: sensors.encode_reading(reader.read())
-
-
 def _gas_sample(kohm: float) -> int:
     return sensors.encode_reading((20.0, 1013.0, 47.0, kohm, "Stable"))[3]
 
 
 def _history(
+    reader: _Reader,
     temp: list[float] | None = None,
     press: list[float] | None = None,
     hum: list[float] | None = None,
     gas: list[float] | None = None,
     capacity: int = _GRAPH_COLUMNS,
 ) -> SampleHistory:
-    """A history committed from per-metric samples given newest first; a shorter list's older samples are NaN."""
+    """A history of ``reader`` committed from per-metric samples given newest first; a shorter list's older samples
+    are NaN.  ``reader`` is left at the newest."""
     metrics = (
         temp if temp is not None else [20.1, 19.0, 21.5],
         press if press is not None else [1013.0, 1011.0, 1012.0],
@@ -81,36 +79,39 @@ def _history(
         gas if gas is not None else [312.0, 250.0, 280.0],
     )
     count = max(len(metric) for metric in metrics)
-    readings = iter(
-        [
-            tuple(metric[age] if age < len(metric) else _NAN for metric in metrics) + ("Stable",)
-            for age in range(count - 1, -1, -1)
-        ]
-    )
-    history = SampleHistory(
-        lambda: sensors.encode_reading(next(readings)), metric_count=4, capacity=capacity, ticks_per_commit=1
-    )
-    for _ in range(count - 1):
+    readings = [
+        tuple(metric[age] if age < len(metric) else _NAN for metric in metrics) + ("Stable",)
+        for age in range(count - 1, -1, -1)
+    ]
+    reader.reading = readings[0]
+    history = SampleHistory(reader.read, sensors.encode_reading, capacity=capacity, ticks_per_commit=1)
+    for reading in readings[1:]:
+        reader.reading = reading
         history.tick()
     return history
 
 
 class _Rig:
+    """A Sensors view of a history committed from the per-metric samples, whose live reading is ``reading``."""
+
     def __init__(
         self,
         reading: tuple[float, float, float, float, str] = _READING,
-        history: SampleHistory | None = None,
-        reader: _Reader | None = None,
+        temp: list[float] | None = None,
+        press: list[float] | None = None,
+        hum: list[float] | None = None,
+        gas: list[float] | None = None,
         now: int = _MONDAY_1308,
         size: tuple[int, int] = (240, 240),
         scale: int = 1,
     ) -> None:
         self.gfx = FakePicoGraphics(*size)
         self.geom = sensors.Geometry(self.gfx, "bitmap8", 8, scale, 500)
-        self.reader = reader or _Reader(reading)
+        self.reader = _Reader(reading)
+        self.history = _history(self.reader, temp, press, hum, gas, capacity=self.geom.graph_columns)
+        self.reader.reading = reading
         self.clock = _Clock(now)
-        self.history = history if history is not None else _history(capacity=self.geom.graph_columns)
-        self.display = sensors.Display(self.geom, self.reader.read, self.clock.now, self.history, _BANDS)
+        self.display = sensors.Display(self.geom, self.clock.now, self.history, _BANDS)
         self.gfx.calls.clear()
 
     def entered(self) -> _Rig:
@@ -404,7 +405,7 @@ def test_a_value_that_reaches_the_badge_is_refused() -> None:
 
     geom = sensors.Geometry(_WideValuePanel(), "bitmap8", 8, 1, 500)
     with pytest.raises(RuntimeError, match="overlap or leave"):
-        sensors.Display(geom, _Reader(_READING).read, lambda: 0, _history(), _BANDS)
+        sensors.Display(geom, lambda: 0, _history(_Reader(_READING)), _BANDS)
 
 
 def test_short_panel_leaves_no_room_for_a_graph() -> None:
@@ -560,7 +561,7 @@ def test_commit_redraws_every_graph_once() -> None:
 
 
 def test_nan_sample_leaves_its_column_empty_and_breaks_the_line() -> None:
-    rig = _Rig(history=_history(temp=[20.0, _NAN, 22.0]))
+    rig = _Rig(temp=[20.0, _NAN, 22.0])
     rig.display.initialize()
 
     fills = _columns(rig.gfx, ORANGE_SHADE)
@@ -572,7 +573,7 @@ def test_nan_sample_leaves_its_column_empty_and_breaks_the_line() -> None:
 
 
 def test_line_joins_each_point_to_the_previous_column() -> None:
-    rig = _Rig(history=_history(temp=[20.0, 22.0]))
+    rig = _Rig(temp=[20.0, 22.0])
     rig.display.initialize()
 
     fills = _columns(rig.gfx, ORANGE_SHADE)
@@ -582,13 +583,13 @@ def test_line_joins_each_point_to_the_previous_column() -> None:
 
 
 def test_steady_history_plots_mid_height() -> None:
-    rig = _Rig(history=_history(temp=[21.0, 21.0, 21.0]))
+    rig = _Rig(temp=[21.0, 21.0, 21.0])
     rig.display.initialize()
     assert {top for top, _bottom in _columns(rig.gfx, ORANGE_SHADE).values()} == {12}
 
 
 def test_gas_plots_on_a_log_scale() -> None:
-    rig = _Rig(history=_history(gas=[400.0, 200.0, 100.0]))
+    rig = _Rig(gas=[400.0, 200.0, 100.0])
     rig.display.initialize()
     fills = _columns(rig.gfx, GREEN_SHADE)
     y400, y200, y100 = fills[239][0], fills[238][0], fills[237][0]
@@ -596,8 +597,7 @@ def test_gas_plots_on_a_log_scale() -> None:
 
 
 def test_right_quadrant_ignores_the_oldest_sample_its_narrower_graph_drops() -> None:
-    history = _history(temp=[20.0] * 118 + [30.0], press=[1010.0] * 118 + [1100.0])
-    rig = _Rig(history=history)
+    rig = _Rig(temp=[20.0] * 118 + [30.0], press=[1010.0] * 118 + [1100.0])
     rig.display.initialize()
 
     assert 0 in _columns(rig.gfx, ORANGE_SHADE)
@@ -608,7 +608,7 @@ def test_right_quadrant_ignores_the_oldest_sample_its_narrower_graph_drops() -> 
 
 
 def test_log_scale_window_without_positive_samples_draws_no_graph() -> None:
-    rig = _Rig(reading=(20.1, 1013.0, 47.0, 0.0, "Stable"), history=_history(gas=[0.0, -1.0]))
+    rig = _Rig(reading=(20.1, 1013.0, 47.0, 0.0, "Stable"), gas=[0.0, -1.0])
     rig.display.initialize()
 
     assert _columns(rig.gfx, GREEN_SHADE) == {}
@@ -617,7 +617,7 @@ def test_log_scale_window_without_positive_samples_draws_no_graph() -> None:
 
 def test_points_land_within_half_a_row_of_their_exact_height() -> None:
     temps = [-5.26, -0.04, _NAN, 3.15, -2.71, 0.0, 1.99, _NAN, -4.44]
-    rig = _Rig(history=_history(temp=temps))
+    rig = _Rig(temp=temps)
     rig.display.initialize()
 
     samples = [sensors.encode_reading((t, 1013.0, 47.0, 312.0, "Stable"))[0] for t in reversed(temps)]
@@ -633,9 +633,9 @@ def test_points_land_within_half_a_row_of_their_exact_height() -> None:
 
 
 def test_any_metric_turning_valid_backfills_a_nan_newest_sample() -> None:
-    history = _history(temp=[_NAN, 21.0])
-    _Rig(history=history).display.initialize()
-    assert history.samples[0][-1] == sensors.encode_reading(_READING)[0]
+    rig = _Rig(temp=[_NAN, 21.0])
+    rig.display.initialize()
+    assert rig.history.samples[0][-1] == sensors.encode_reading(_READING)[0]
 
 
 # Ranges
@@ -654,7 +654,7 @@ def test_range_widens_to_a_live_reading_beyond_the_history_and_no_further() -> N
 
 
 def test_a_range_end_shows_what_its_reading_showed() -> None:
-    rig = _Rig(history=_history(press=[1013.0, 1014.53, 1012.0]))
+    rig = _Rig(press=[1013.0, 1014.53, 1012.0])
     rig.display.initialize()
     assert [text for text, x, y, _scale, _pen in _texts(rig.gfx) if x > 120 and y == 32] == ["1012..1015"]
 
@@ -663,7 +663,7 @@ def test_a_range_end_shows_what_its_reading_showed() -> None:
 
 
 def test_warming_gas_shows_placeholders_keeps_the_default_icon_and_hides_its_graph(blits) -> None:
-    rig = _Rig(reading=_WARMING, history=_history(gas=[_NAN]))
+    rig = _Rig(reading=_WARMING, gas=[_NAN])
     rig.display.initialize()
 
     texts = _texts(rig.gfx)
@@ -711,58 +711,54 @@ def test_gas_turning_valid_redraws_its_graph_without_waiting_for_a_commit() -> N
 
 
 def test_gas_turning_valid_backfills_a_nan_newest_sample_once() -> None:
-    history = _history(gas=[_NAN])
-    rig = _Rig(reading=_WARMING, history=history).entered()
-    assert history.samples[3][-1] == MISSING
+    rig = _Rig(reading=_WARMING, gas=[_NAN]).entered()
+    assert rig.history.samples[3][-1] == MISSING
 
     rig.reader.reading = (20.1, 1013.0, 47.0, 250.0, "Stable")
     rig.display.render()
     rig.reader.reading = (20.1, 1013.0, 47.0, 260.0, "Stable")
     rig.display.render()
-    assert history.samples[3][-1] == _gas_sample(250.0)
+    assert rig.history.samples[3][-1] == _gas_sample(250.0)
 
 
 def test_entering_while_valid_keeps_the_committed_sample() -> None:
-    history = _history(gas=[180.0, 170.0])
-    rig = _Rig(reading=(20.1, 1013.0, 47.0, 250.0, "Stable"), history=history)
+    rig = _Rig(reading=(20.1, 1013.0, 47.0, 250.0, "Stable"), gas=[180.0, 170.0])
     rig.display.initialize()
     rig.display.deinitialize()
     rig.display.initialize()
-    assert history.samples[3][-1] == _gas_sample(180.0)
+    assert rig.history.samples[3][-1] == _gas_sample(180.0)
 
 
 def test_reentry_after_turning_valid_elsewhere_backfills_a_nan_sample() -> None:
-    history = _history(gas=[_NAN])
-    rig = _Rig(reading=_WARMING, history=history)
+    rig = _Rig(reading=_WARMING, gas=[_NAN])
     rig.display.initialize()
     rig.display.deinitialize()
 
     rig.reader.reading = (20.1, 1013.0, 47.0, 250.0, "Stable")
     rig.display.initialize()
-    assert history.samples[3][-1] == _gas_sample(250.0)
+    assert rig.history.samples[3][-1] == _gas_sample(250.0)
 
 
 def test_a_full_history_fed_by_the_reader_backfills_its_newest_gas_sample() -> None:
-    reader = _Reader(_WARMING)
-    history = SampleHistory(_sampler(reader), metric_count=4, capacity=_GRAPH_COLUMNS, ticks_per_commit=1)
+    rig = _Rig(reading=_WARMING, gas=[_NAN])
     for _ in range(_GRAPH_COLUMNS + 5):
-        history.tick()
-    rig = _Rig(reader=reader, history=history).entered()
+        rig.history.tick()
+    rig.entered()
 
-    reader.reading = (20.1, 1013.0, 47.0, 250.0, "Stable")
+    rig.reader.reading = (20.1, 1013.0, 47.0, 250.0, "Stable")
     rig.display.render()
 
-    assert history.samples[3][-1] == _gas_sample(250.0)
-    assert history.samples[3][-2] == MISSING
+    assert rig.history.samples[3][-1] == _gas_sample(250.0)
+    assert rig.history.samples[3][-2] == MISSING
     assert sorted(_columns(rig.gfx, GREEN_SHADE)) == [239]
 
 
 def test_a_history_shorter_than_a_graph_is_refused() -> None:
     gfx = FakePicoGraphics()
     geom = sensors.Geometry(gfx, "bitmap8", 8, 1, 500)
-    history = SampleHistory(_sampler(_Reader(_READING)), metric_count=4, capacity=118, ticks_per_commit=1)
+    history = SampleHistory(_Reader(_READING).read, sensors.encode_reading, capacity=118, ticks_per_commit=1)
     with pytest.raises(ValueError, match="fewer samples than a graph has columns"):
-        sensors.Display(geom, _Reader(_READING).read, lambda: 0, history, _BANDS)
+        sensors.Display(geom, lambda: 0, history, _BANDS)
 
 
 # Badge

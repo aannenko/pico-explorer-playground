@@ -54,9 +54,8 @@ graph TD
     DisplayManager --> CalendarDisplay
 
     CountdownDisplay --> CountdownTimer --> ExplorerBuzzer
-    SensorsDisplay -- "get_reading" --> PimoroniBME690
-    SensorsDisplay --> SampleHistory
-    SampleHistory -- "sampler = encode_reading(bme690.read())" --> PimoroniBME690
+    SensorsDisplay -- "get_live_reading(), samples" --> SampleHistory
+    SampleHistory -- "get_live_reading = bme690.read, encode_reading" --> PimoroniBME690
     SensorsDisplay -- "get_local_time" --> TimeService
     CalendarDisplay -- "utc_now, to_local" --> TimeService
     CalendarDisplay --> scheduling["scheduling/event + event_runs"]
