@@ -1,16 +1,21 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+import builtins
+import gc
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
 import config_defaults
 import displays.sensors as sensors
 from displays.shared import _icons_data as icons
+from services import wifi_client
 from services.tick_scheduler import TickScheduler
 
 from _fakes import FakePicoGraphics
-from conftest import make_timer_factory, utc_epoch
+from conftest import BOOT_ONLY_MODULE_NAMES, PICO_SRC, make_timer_factory, utc_epoch
 
 
 class _StatusDisplay:
@@ -29,6 +34,79 @@ class _Reader:
 class _Clock:
     def now(self) -> int:
         return utc_epoch(2026, 11, 2, 13, 8, 0)
+
+
+class _Pin:
+    IN = 0
+    PULL_UP = 1
+
+    def __init__(self, pin_id: int, mode: int, pull: int) -> None:
+        self.irq_handler = None
+
+    def value(self) -> int:
+        return 1
+
+    def irq(self, handler, trigger: int, hard: bool) -> None:
+        self.irq_handler = handler
+
+
+def _install_hardware_and_network_stand_ins(app_module, monkeypatch) -> None:
+    """Stand in for the sensor, pins, WiFi, NTP and clock, leaving the services' own boot code to run."""
+    now = _Clock().now()
+    monkeypatch.setattr(app_module, "PimoroniBME690", lambda **kw: _Reader())
+    monkeypatch.setattr(app_module.WifiClient, "connect", lambda self, ssid, password: wifi_client.CONNECTED)
+    monkeypatch.setattr(app_module.TimeService, "sync", lambda self, attempts=1: True)
+    monkeypatch.setattr(app_module.TimeService, "now", lambda self: now)
+    monkeypatch.setattr(app_module.TimeService, "utc_now", lambda self: now)
+    monkeypatch.setattr(app_module.TimeService, "to_local", lambda self, utc: utc)
+    monkeypatch.setattr(app_module, "Pin", _Pin)
+
+
+def _paths_to_modules(targets: list[ModuleType], roots: dict) -> list[str]:
+    """Return a path to each module of ``targets``, or its globals, that ``roots`` reach without entering any other
+    loaded module.
+
+    A function reaches its module's globals through ``__globals__``, and an instance its class's functions.
+    """
+    target_ids = {id(module) for module in targets} | {id(vars(module)) for module in targets}
+    loaded_ids = {id(vars(module)) for module in list(sys.modules.values()) if isinstance(module, ModuleType)}
+    loaded_ids.add(id(sys.modules))
+    stack = [(ref, name) for name, root in roots.items() for ref in gc.get_referents(root)]
+    seen: set[int] = set()
+    paths: list[str] = []
+    while stack:
+        obj, path = stack.pop()
+        if id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        if id(obj) in target_ids:
+            paths.append(path)
+        elif not isinstance(obj, ModuleType) and id(obj) not in loaded_ids:
+            stack.extend((ref, path + " > " + type(ref).__name__) for ref in gc.get_referents(obj))
+    return paths
+
+
+def _recording_import(
+    module_names: tuple[str, ...],
+    attempts: list[str],
+):  # -> (name, globals, locals, fromlist, level) -> ModuleType
+    """Return an ``__import__`` that appends to ``attempts`` each module of ``module_names`` it's asked for,
+    ``from package import module`` included, then imports as usual.
+    """
+    real_import = builtins.__import__
+
+    def recording_import(
+        name: str,
+        globals: dict | None = None,
+        locals: dict | None = None,
+        fromlist: tuple[str, ...] | None = (),
+        level: int = 0,
+    ) -> ModuleType:
+        named = [name] + [name + "." + leaf for leaf in fromlist or ()]
+        attempts.extend(module for module in named if module in module_names)
+        return real_import(name, globals, locals, fromlist, level)
+
+    return recording_import
 
 
 def test_shipped_sensor_bands_pass_validation(app_module) -> None:
@@ -94,16 +172,8 @@ def test_bad_ui_scale_stops_composition_before_any_graphics_or_io(app_module, mo
 def test_one_configured_scale_reaches_every_view_and_stream_cap(app_module, monkeypatch) -> None:
     monkeypatch.setattr(config_defaults, "UI_SCALE", 2)
     monkeypatch.setattr(config_defaults, "TEXT_SCALE", 99, raising=False)  # ignored old override
-    now = _Clock().now()
-    monkeypatch.setattr(app_module, "PimoroniBME690", lambda **kw: _Reader())
-    monkeypatch.setattr(app_module.NetworkService, "connect_initial", lambda self, on_progress: on_progress("wifi"))
+    _install_hardware_and_network_stand_ins(app_module, monkeypatch)
     monkeypatch.setattr(app_module.TimeService, "sync_initial", lambda self, on_progress: on_progress("NTP", "Ready"))
-    monkeypatch.setattr(app_module.TimeService, "now", lambda self: now)
-    monkeypatch.setattr(app_module.TimeService, "utc_now", lambda self: now)
-    monkeypatch.setattr(app_module.TimeService, "to_local", lambda self, utc: utc)
-    monkeypatch.setattr(app_module.Pin, "IN", 0, raising=False)
-    monkeypatch.setattr(app_module.Pin, "PULL_UP", 1, raising=False)
-    monkeypatch.setattr(app_module.ButtonDispatcher, "add", lambda self, pin, handler: None)
     cap = []
 
     def weather(*, max_events, **kwargs):
@@ -127,6 +197,51 @@ def test_one_configured_scale_reaches_every_view_and_stream_cap(app_module, monk
     app.display_manager.next()
     assert ("text", ("13:08", 0, 0), {"scale": 6}) in panel.calls
     assert ("rectangle", (114, 54, 4, 487), {}) in panel.calls
+
+
+def test_released_boot_modules_stay_unloaded_and_unreachable_while_the_views_run(app_module, monkeypatch) -> None:
+    _install_hardware_and_network_stand_ins(app_module, monkeypatch)
+    app = app_module.build_app(FakePicoGraphics(), lambda f, arg: f(arg))
+    boot_modules = [sys.modules[name] for name in BOOT_ONLY_MODULE_NAMES]
+    package_attrs = []
+    for name in BOOT_ONLY_MODULE_NAMES:
+        # Not "app": monkeypatch's undo runs after the app_module fixture's cleanup and would put this test's app back.
+        if name != "app":
+            monkeypatch.setitem(sys.modules, name, sys.modules[name])
+        parent, _, leaf = name.rpartition(".")
+        if parent:
+            package = sys.modules[parent]
+            monkeypatch.setattr(package, leaf, sys.modules[name])
+            package_attrs.append((package, leaf))
+
+    before_release = set(sys.modules)
+    app_module.release_boot_modules()
+
+    assert before_release - sys.modules.keys() == set(BOOT_ONLY_MODULE_NAMES)
+    assert [leaf for package, leaf in package_attrs if hasattr(package, leaf)] == []
+    roots: dict = {"APP": app}
+    # On the device main.py has released the loader and defaults by now; here config_defaults is config.
+    skipped = ("config_bootstrap", "config_defaults")
+    for name, module in list(sys.modules.items()):
+        path = getattr(module, "__file__", None)
+        if path and Path(path).resolve().is_relative_to(PICO_SRC) and name not in skipped:
+            roots[name] = vars(module)
+    assert _paths_to_modules(boot_modules, roots) == []
+    # Importing one again would run it afresh, config without its merged defaults.
+    import_attempts: list[str] = []
+    with monkeypatch.context() as import_guard:
+        for name in BOOT_ONLY_MODULE_NAMES:
+            import_guard.setitem(sys.modules, name, None)
+        import_guard.setattr(builtins, "__import__", _recording_import(BOOT_ONLY_MODULE_NAMES, import_attempts))
+        manager = app.display_manager
+        for _ in range(3):
+            manager.next()
+            for _ in range(2):
+                manager.tick()
+            manager.on_button_a_ref(0)
+            manager.on_button_b_ref(0)
+    # Views such as the calendar catch a failing import, so a raise alone doesn't fail the test.
+    assert import_attempts == []
 
 
 def test_scaled_history_keeps_widest_graph_but_commits_on_narrowest_cadence(app_module) -> None:

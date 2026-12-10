@@ -30,13 +30,17 @@ PICO_GRAPHICS = PicoGraphics(display=DISPLAY_PICO_EXPLORER, pen_type=PEN_P4)
 from displays.palette import program_palette  # noqa: E402
 
 program_palette(PICO_GRAPHICS)
+# A name here keeps its function's module alive, and palette is released once the app is composed.
+del program_palette
 
 # Compile the Sensors graph's native code before the app graph fragments its required heap block.
 import displays.sensors  # noqa: F401, E402
 
-from app import build_app  # noqa: E402
+import app  # noqa: E402
 
-APP = build_app(PICO_GRAPHICS, micropython.schedule)
+APP = app.build_app(PICO_GRAPHICS, micropython.schedule)
+app.release_boot_modules()
+del app
 
 gc.collect()
 

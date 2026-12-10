@@ -19,6 +19,7 @@ These 240 × 240 previews use the app's drawing code and sample data.
 - `src/pico/` — the MicroPython app, uploaded verbatim to the Pico.
   - `main.py` — thin entry point.
   - `app.py` — composition: wires services + displays.
+  - `app_handles.py` — the composed app's handles, which outlive `app.py`.
   - `displays/`, `services/`, `scheduling/`, `utilities/`, `hardware/`
     — feature modules.
   - `config_defaults.py` — committed schema and defaults; copy to

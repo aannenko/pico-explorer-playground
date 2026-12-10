@@ -4,14 +4,15 @@ import ast
 import gc
 import importlib
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import micropython
 import picographics
 import pytest
 
 import config_bootstrap
-from conftest import PICO_SRC, utc_epoch
+from _fakes import FakePicoGraphics
+from conftest import BOOT_ONLY_MODULE_NAMES, PICO_SRC, utc_epoch
 from services.time_service import TimeService
 
 
@@ -492,11 +493,7 @@ def test_real_defaults_take_a_fractional_zone_without_dst(workspace, utc) -> Non
 def test_main_prefix_releases_bootstrap_before_collection_and_framebuffer_on_reentry(tmp_path, monkeypatch) -> None:
     source_path = PICO_SRC / "main.py"
     tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
-    framebuffer_index = next(
-        index for index, node in enumerate(tree.body)
-        if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "PICO_GRAPHICS" for target in node.targets)
-    )
+    framebuffer_index = _framebuffer_index(tree)
     prefix = compile(
         ast.Module(body=tree.body[:framebuffer_index + 1], type_ignores=[]), str(source_path), "exec"
     )
@@ -548,3 +545,65 @@ def test_main_prefix_releases_bootstrap_before_collection_and_framebuffer_on_ree
         assert user.SHARED is shared
     assert calls == ["collect", "framebuffer", "collect", "framebuffer"]
     assert shared == [(1, 2, 3)]
+
+
+def _framebuffer_index(tree: ast.Module) -> int:
+    return next(
+        index for index, node in enumerate(tree.body)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "PICO_GRAPHICS" for target in node.targets)
+    )
+
+
+def _defining_module_name(value) -> str | None:  # value: any object
+    """Return the name of ``value`` if it's a module, else of the module defining it or its class."""
+    return value.__name__ if isinstance(value, ModuleType) else getattr(value, "__module__", None)
+
+
+def test_main_releases_boot_modules_and_its_references_before_measuring_the_heap(monkeypatch) -> None:
+    source_path = PICO_SRC / "main.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+    start = _framebuffer_index(tree) + 1
+    end = 1 + next(
+        index for index in range(start, len(tree.body))
+        if isinstance(tree.body[index], ast.Expr)
+        and isinstance(tree.body[index].value, ast.Call)
+        and getattr(tree.body[index].value.func, "attr", None) == "qstr_info"
+    )
+    composition = compile(ast.Module(body=tree.body[start:end], type_ignores=[]), str(source_path), "exec")
+    calls = []
+    composed = SimpleNamespace()
+    namespace = {"__name__": "__main__", "gc": gc, "micropython": micropython, "PICO_GRAPHICS": FakePicoGraphics()}
+
+    def build_app(pico_graphics: FakePicoGraphics, schedule) -> SimpleNamespace:  # schedule: (callback, arg) -> None
+        calls.append("build_app")
+        return composed
+
+    def program_palette(gfx: FakePicoGraphics) -> None:
+        calls.append("program_palette")
+
+    app = ModuleType("app")
+    app.build_app = build_app
+    app.release_boot_modules = lambda: calls.append("release_boot_modules")
+    stand_ins = (build_app, app.release_boot_modules, program_palette)
+
+    def collect() -> None:
+        assert calls == ["program_palette", "build_app", "release_boot_modules"]
+        retained = [
+            name for name, value in namespace.items()
+            if any(value is stand_in for stand_in in stand_ins)
+            or _defining_module_name(value) in BOOT_ONLY_MODULE_NAMES
+        ]
+        assert retained == []
+        calls.append("collect")
+
+    monkeypatch.setitem(sys.modules, "app", app)
+    monkeypatch.setattr("displays.palette.program_palette", program_palette)
+    monkeypatch.setattr(gc, "collect", collect)
+    monkeypatch.setattr(micropython, "mem_info", lambda: calls.append("mem_info"))
+    monkeypatch.setattr(micropython, "qstr_info", lambda: calls.append("qstr_info"), raising=False)
+
+    exec(composition, namespace)
+
+    assert calls[-3:] == ["collect", "mem_info", "qstr_info"]
+    assert namespace["APP"] is composed

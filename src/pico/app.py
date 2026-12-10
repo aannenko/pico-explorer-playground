@@ -1,10 +1,17 @@
-"""Composition root: builds and wires the app's services and displays."""
+"""Composition root: builds and wires the app's services and displays.
+
+Warning: it's unloaded once the app is composed, so it hands out no function or class instance of its own: a runtime
+object holding one would keep this module, ``config`` and ``displays.status`` alive.
+"""
+
+import sys
 
 from micropython import const
 from machine import Pin
 from picographics import PicoGraphics  # type: ignore
 
 import config
+from app_handles import App
 from displays import calendar, countdown, ring, sensors
 from displays.manager import DisplayManager
 from displays.palette import (
@@ -60,6 +67,17 @@ _SENSOR_BANDS_KEYS = (
     "SENSOR_GAS_BANDS",
 )
 
+# In release order: each package after its submodules, as releasing a submodule deletes its package's attribute.
+_BOOT_ONLY_MODULES = (
+    "app",
+    "config",
+    "displays.palette",
+    "displays.status",
+    "displays.typography",
+    "hardware.explorer",
+    "hardware",
+)
+
 
 def _validate_sensor_bands_or_halt(status_display: StatusDisplay) -> None:
     """Halt unless each ``SENSOR_*_BANDS`` holds 3 strictly ascending edges.
@@ -85,22 +103,18 @@ def _validate_sensor_bands_or_halt(status_display: StatusDisplay) -> None:
             raise SystemExit(1)
 
 
-class App:
-    """Handles to the long-lived objects of the composed app."""
+def release_boot_modules() -> None:
+    """Unload the modules only composition uses, this one included, so a collection can reclaim them.
 
-    def __init__(
-        self,
-        display_manager: DisplayManager,
-        tick_scheduler: TickScheduler,
-        button_dispatcher: ButtonDispatcher,
-        network_service: NetworkService,
-        network_upkeep: NetworkUpkeep,
-    ) -> None:
-        self.display_manager = display_manager
-        self.tick_scheduler = tick_scheduler
-        self.button_dispatcher = button_dispatcher
-        self.network_service = network_service
-        self.network_upkeep = network_upkeep
+    Call it once, after ``build_app`` returns; a collection reclaims them only once the caller has also dropped its
+    own references to them and to their functions.  Raises ``KeyError`` if one isn't loaded.  Importing one again
+    runs it afresh: ``config`` then lacks the defaults ``config_bootstrap`` merged into it.
+    """
+    for name in _BOOT_ONLY_MODULES:
+        del sys.modules[name]
+        dot = name.rfind(".")
+        if dot >= 0:
+            delattr(sys.modules[name[:dot]], name[dot + 1:])
 
 
 def _build_countdown_display(geometry: ring.Geometry, tick_scheduler: TickScheduler) -> countdown.Display:

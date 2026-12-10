@@ -11,6 +11,17 @@ PICO_SRC = Path(__file__).resolve().parent.parent / "pico"
 if str(PICO_SRC) not in sys.path:
     sys.path.insert(0, str(PICO_SRC))
 
+# Unloaded once the app is composed.  Listed apart from app._BOOT_ONLY_MODULES, so dropping one there fails a test.
+BOOT_ONLY_MODULE_NAMES = (
+    "app",
+    "config",
+    "displays.palette",
+    "displays.status",
+    "displays.typography",
+    "hardware.explorer",
+    "hardware",
+)
+
 # MicroPython provides `const`; CPython doesn't.
 if not hasattr(builtins, "const"):
     setattr(builtins, "const", lambda value: value)
