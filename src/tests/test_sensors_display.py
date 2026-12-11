@@ -193,6 +193,9 @@ def test_format_value_boundaries() -> None:
         "-999",
         "-999",
     ]
+    assert [fn(v, 1) for v in (9999.4, 9999.5, -999.4, -999.5)] == ["9999", "9999", "-999", "-999"]
+    inf = float("inf")
+    assert [fn(inf, 1), fn(-inf, 1), fn(inf, 0), fn(-inf, 0)] == ["9999", "-999", "9999", "-999"]
 
 
 def test_band_index_puts_a_value_on_an_edge_in_the_band_above() -> None:

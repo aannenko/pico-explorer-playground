@@ -117,19 +117,19 @@ def _format_value(value: float, decimals: int) -> str:
     """Show ``decimals`` places while the rounded value is within (-100, 100), else
     the nearest integer, clamped to -999..9999.
 
-    ``decimals`` must be at most 1, or an in-range value can be wider than
-    the value cell: ``PicoGraphics.text()`` doesn't clip to it, so an
-    overflow would overdraw its neighbours.
+    ``value`` must not be NaN.  ``decimals`` must be at most 1, or an
+    in-range value can be wider than the value cell: ``PicoGraphics.text()``
+    doesn't clip to it, so an overflow would overdraw its neighbours.
     """
     # Range-check the rounded value: -99.99 formats as "-100.0", which overflows.
     if decimals > 0 and -100 < round(value, decimals) < 100:
         return "{:.{}f}".format(value, decimals)
-    i = round(value)
-    if i > 9999:
+    # Clamped before rounding, which raises for an infinity.
+    if value > 9999:
         return "9999"
-    if i < -999:
+    if value < -999:
         return "-999"
-    return str(i)
+    return str(round(value))
 
 
 def _band_index(value: float, edges: tuple[float, float, float]) -> int:
