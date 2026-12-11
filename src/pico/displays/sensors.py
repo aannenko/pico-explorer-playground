@@ -23,17 +23,18 @@ from displays.palette import (
 )
 from displays.shared import _icons_data, icons_p4
 from displays.shared.header import MONTH_NAMES, WEEKDAY_NAMES
-from services.sample_history import MISSING, SampleHistory
+from services.sample_history import MAX_SAMPLE, MISSING, SampleHistory
 
 
 _GRAPH_PAD_PCT = const(8)
 _TYPICAL_INDOOR_BAND_INDEX = const(1)
 # A linear metric's history samples count fifths of its last displayed digit (0.02 °C, 0.2 hPa), finer than a
 # graph's pixels.  Keep the count odd: then every display rounding boundary lies halfway between two samples, so a
-# range end read back from them shows what its reading showed.  On a log scale, samples count hundred-thousandths
-# of a natural log, which seldom changes a range end's last digit.
+# range end read back from them shows what its reading showed.  On a log scale, samples count 3500ths of a natural
+# log, so a 16-bit sample reaches past 9999, the largest value shown; a range end's last digit may then differ from
+# its reading's.
 _SAMPLES_PER_DIGIT = const(5)
-_LOG_UNITS = const(100000)
+_LOG_UNITS = const(3500)
 
 # _TextCell alignments: how many halves of the spare width go left of the text.
 _ALIGN_LEFT = const(0)
@@ -180,14 +181,20 @@ def _units(decimals: int, log_scale: bool) -> int:
 
 def _encode(value: float, decimals: int, log_scale: bool) -> int:
     """Return ``value``, a reading shown with ``decimals`` places, as a history sample: ``MISSING`` for NaN, and on a
-    log scale for a non-positive value."""
+    log scale for a non-positive value; a sample past ``-MAX_SAMPLE``..``MAX_SAMPLE`` clamps to it."""
     if log_scale:
         if not value > 0:
             return MISSING
         value = math.log(value)
     elif value != value:
         return MISSING
-    return round(value * _units(decimals, log_scale))
+    # Clamped before rounding, which raises for an infinity.
+    scaled = value * _units(decimals, log_scale)
+    if scaled >= MAX_SAMPLE:
+        return MAX_SAMPLE
+    if scaled <= -MAX_SAMPLE:
+        return -MAX_SAMPLE
+    return round(scaled)
 
 
 def _decode(sample: int, decimals: int, log_scale: bool) -> float:

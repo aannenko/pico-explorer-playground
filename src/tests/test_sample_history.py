@@ -90,10 +90,11 @@ def test_each_metric_keeps_its_own_samples() -> None:
     assert [list(metric) for metric in h.samples] == [[10, 11], [100, 101], [50, 51], [200, 201]]
 
 
-def test_the_extreme_samples_keep_their_values() -> None:
-    reader = _FakeReader((MISSING, -MISSING - 1, 0, 0, "Stable"))
+def test_samples_take_two_bytes_each_and_keep_the_16_bit_extremes() -> None:
+    reader = _FakeReader((-0x8000, 0x7FFF, 0, 0, "Stable"))
     h = _make(reader, capacity=2, ticks_per_commit=1)
-    assert [h.samples[0][-1], h.samples[1][-1]] == [MISSING, -MISSING - 1]
+    assert [h.samples[0][-1], h.samples[1][-1]] == [-0x8000, 0x7FFF]
+    assert [metric.itemsize for metric in h.samples] == [2] * 4
 
 
 def test_commits_shift_the_same_arrays_so_references_stay_valid() -> None:

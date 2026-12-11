@@ -213,10 +213,24 @@ def test_graph_bounds_widen_a_narrow_span_about_its_middle() -> None:
 
 def test_encode_reading_scales_each_metric_and_gives_missing_for_nan_or_non_positive_gas() -> None:
     samples = sensors.encode_reading((-5.26, 1013.24, 47.0, 312.0, "Stable"))
-    assert samples == (-263, 5066, 2350, round(math.log(312.0) * 100000))
+    assert samples == (-263, 5066, 2350, round(math.log(312.0) * 3500))
     assert all(type(sample) is int for sample in samples)
     assert sensors.encode_reading((_NAN, 1013.0, 47.0, _NAN, "Unstable"))[::3] == (MISSING, MISSING)
     assert sensors.encode_reading((20.0, 1013.0, 47.0, 0.0, "Stable"))[3] == MISSING
+
+
+def test_encode_reading_clamps_a_sample_past_16_bits_short_of_missing() -> None:
+    inf = float("inf")
+    assert sensors.encode_reading((1e6, -inf, 655.4, inf, "Stable")) == (32767, -32767, 32767, 32767)
+    # 1e-6, unlike a smaller value, stays positive in the device's single-precision floats.
+    lowest = sensors.encode_reading((-1e6, 6553.4, -inf, 1e-6, "Stable"))
+    assert lowest == (-32767, 32767, -32767, -32767)
+    assert MISSING not in lowest
+
+
+def test_the_largest_gas_sample_stands_for_more_than_any_value_shown() -> None:
+    # 9999 is the largest value _format_value shows.
+    assert sensors._decode(32767, 1, True) >= 9999.5
 
 
 def test_format_badge() -> None:
@@ -295,7 +309,7 @@ def test_scaled_graphs_anchor_whole_samples_at_right_and_break_the_trace_at_miss
 ) -> None:
     rig = _Rig(size=size, scale=2)
     assert (rig.geom.graph_columns, rig.geom.graph_height, rig.geom.ticks_per_commit) == (capacity, 47, 1465)
-    for samples, (lo, hi) in zip(rig.history.samples, ((1000, 1500), (5000, 5500), (2000, 3000), (500000, 600000))):
+    for samples, (lo, hi) in zip(rig.history.samples, ((1000, 1500), (5000, 5500), (2000, 3000), (15000, 18000))):
         # Physical small-int samples; low/high are wider than each metric's minimum plotting span.
         for i in range(capacity):
             samples[i] = MISSING

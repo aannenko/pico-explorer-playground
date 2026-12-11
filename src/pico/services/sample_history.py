@@ -2,21 +2,21 @@ from array import array
 
 from micropython import const
 
-# Fills a slot no commit has reached, and stands for a sample the reading lacks.  Its value is the smallest small
-# int, so it lies below every other sample and reading it back from an array doesn't allocate.
-MISSING = const(-0x40000000)
+# Fills a slot no commit has reached, and stands for a sample the reading lacks.  The smallest 16-bit int, so it lies
+# below every other sample and reading it back from an array doesn't allocate.
+MISSING = const(-0x8000)
+MAX_SAMPLE = const(0x7FFF)
 
 
 class SampleHistory:
     """A sensor's live reading, and the last ``capacity`` samples of each of its metrics: ``samples[m]`` is metric
-    ``m``'s array, oldest first.
+    ``m``'s array, oldest first, two bytes a sample.
 
     ``get_live_reading()`` returns the sensor's latest reading, which no commit may have sampled yet.
     ``encode_reading(reading)`` must return the reading's samples, an int per metric from ``MISSING`` to
-    ``-MISSING - 1`` (small ints, so reading them back doesn't allocate); the first reading's samples set how many
-    metrics there are.  Slots no commit has reached hold ``MISSING``.  Construction commits once, so
-    ``get_live_reading`` must return a valid reading by then.  Raises ``ValueError`` if ``capacity`` or
-    ``ticks_per_commit`` is below 1.
+    ``MAX_SAMPLE``; the first reading's samples set how many metrics there are.  Slots no commit has reached hold
+    ``MISSING``.  Construction commits once, so ``get_live_reading`` must return a valid reading by then.  Raises
+    ``ValueError`` if ``capacity`` or ``ticks_per_commit`` is below 1.
 
     Owns no timer: ``tick()`` must be called periodically.  Each commit
     increments ``commit_count`` and shifts every array in place, so a
@@ -43,7 +43,7 @@ class SampleHistory:
         self._ticks_per_commit = ticks_per_commit
         self._ticks_since_commit = 0
         reading_samples = encode_reading(get_live_reading())
-        self.samples = tuple(array("i", [MISSING] * capacity) for _ in range(len(reading_samples)))
+        self.samples = tuple(array("h", [MISSING] * capacity) for _ in range(len(reading_samples)))
         self.commit_count = 0
         self._commit(reading_samples)
 
