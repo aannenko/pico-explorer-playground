@@ -25,7 +25,7 @@ from displays.palette import (
     STREAM_SKY,
     WHITE,
 )
-from displays.shared import _icons_data
+from displays.shared import _icons_data, icons_p4
 from displays.status import StatusDisplay
 from hardware.explorer import (
     BUTTON_A_PIN,
@@ -76,6 +76,7 @@ _BOOT_ONLY_MODULES = (
     "displays.typography",
     "hardware.explorer",
     "hardware",
+    "displays.shared._icons_data",
 )
 
 
@@ -167,7 +168,7 @@ def _build_sensors_display(
     )
 
 
-def _calendar_stream_types() -> tuple[tuple[tuple[int, int, bytes], int], ...]:
+def _calendar_stream_types() -> tuple[tuple[int, int], ...]:
     """Return the glyph and field colour index of each of the calendar's streams, in their order: waste, then the
     Open-Meteo service's precipitation, UV, AQI and a stream per pollen species."""
     return (
@@ -185,8 +186,8 @@ def _build_calendar_geometry(pico_graphics: PicoGraphics, ui_scale: int) -> cale
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
-        glyph_width=max(glyph[0] for glyph, _ in types),
-        glyph_height=max(glyph[1] for glyph, _ in types),
+        glyph_width=max(icons_p4.icon_width(glyph) for glyph, _ in types),
+        glyph_height=max(icons_p4.icon_height(glyph) for glyph, _ in types),
     )
 
 

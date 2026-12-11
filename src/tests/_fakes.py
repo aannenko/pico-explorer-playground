@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 
+from displays.shared import icons_p4
+
 
 # bitmap8 advance widths for printable ASCII, index = ``ord(c) - 32``.  Read off
 # the device with ``measure_text(chr(c), scale=1)``, which returns a single
@@ -154,3 +156,26 @@ def assert_first_frame(gfx: FakePicoGraphics, text: str, shapes: str, order: str
     ):
         actual = hashlib.sha256(json.dumps(entries, separators=(",", ":")).encode("ascii")).hexdigest()[:20]
         assert actual == expected, f"Changed {name} ({len(entries)} operations): {entries[:12]}"
+
+
+_added_icons: dict[bytes, int] = {}
+
+
+def add_icon(width: int, height: int, data: bytes) -> int:
+    """Return the handle of a ``width`` x ``height`` icon whose pixels ``data`` packs as the generator does.
+
+    The first time, appends its record to ``icons_p4.ICONS`` for the rest of the session, so every shipped icon's
+    handle stays valid.
+    """
+    record = bytes((width, height)) + data
+    if record not in _added_icons:
+        _added_icons[record] = len(icons_p4.ICONS)
+        icons_p4.ICONS += record
+    return _added_icons[record]
+
+
+def icon_record(icon: int) -> tuple[int, int, bytes]:
+    """Return ``icon``'s width, height and packed pixels, read from ``icons_p4.ICONS``."""
+    width = icons_p4.icon_width(icon)
+    height = icons_p4.icon_height(icon)
+    return width, height, icons_p4.ICONS[icon + 2:icon + 2 + (width * height + 1) // 2]

@@ -20,9 +20,10 @@ from displays.palette import (
     WHITE,
 )
 from displays.shared import _icons_data as icons
+from displays.shared.icons_p4 import icon_height, icon_width
 from services.sample_history import MISSING, SampleHistory
 
-from _fakes import FakePicoGraphics, assert_first_frame, bitmap8_width, circle_pixels
+from _fakes import FakePicoGraphics, add_icon, assert_first_frame, bitmap8_width, circle_pixels
 from conftest import utc_epoch
 
 _NAN = float("nan")
@@ -165,8 +166,8 @@ def _columns(
 
 
 @pytest.fixture
-def blits(monkeypatch) -> list[tuple[tuple[int, int, bytes], int, int, int]]:
-    calls: list[tuple[tuple[int, int, bytes], int, int, int]] = []
+def blits(monkeypatch) -> list[tuple[int, int, int, int]]:
+    calls: list[tuple[int, int, int, int]] = []
     monkeypatch.setattr(
         sensors.icons_p4, "draw_icon", lambda gfx, icon, x, y, scale=1: calls.append((icon, x, y, scale))
     )
@@ -330,7 +331,7 @@ def test_band_art_scale_uses_native_height_but_unit_scale_uses_text_height(monke
     original = sensors._METRICS
 
     def replace_bands(height):
-        art = (10, height, b"\x33" * (5 * height))
+        art = add_icon(10, height, b"\x33" * (5 * height))
         monkeypatch.setattr(sensors, "_METRICS", tuple((unit, (art,) * 4, *rest) for unit, _, *rest in original))
         return art
 
@@ -351,8 +352,8 @@ def test_texts_and_icons_keep_8_px_from_each_other_the_edges_and_the_gutter(blit
     y = {text: text_y for text, (_x, text_y) in texts.items()}
     blit_xy = {icon: (x, icon_y) for icon, x, icon_y, _scale in blits}
     thermo_x, thermo_y = blit_xy[icons.ICON_THERMO_GREEN]
-    thermo_width = icons.ICON_THERMO_GREEN[0] * 2
-    thermo_height = icons.ICON_THERMO_GREEN[1] * 2
+    thermo_width = icon_width(icons.ICON_THERMO_GREEN) * 2
+    thermo_height = icon_height(icons.ICON_THERMO_GREEN) * 2
     value_ink_rows = 7 * 3
     label_ink_rows = 7 * 2
 

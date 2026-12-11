@@ -166,7 +166,7 @@ class Display(_Display):
     def __init__(
         self,
         geometry: Geometry,
-        streams: list,  # list[tuple[tuple[int, int, bytes], int, (int) -> list[Event]]]
+        streams: list,  # list[tuple[int, int, (int) -> list[Event]]]
         get_utc_time,  # () -> int
         to_local,  # (int) -> int
         get_refresh_failed,  # () -> bool
@@ -310,7 +310,7 @@ class Display(_Display):
         self,
         slot: int,
         event: Event,
-        stream: tuple,  # tuple[tuple[int, int, bytes], int, (int) -> list[Event]]
+        stream: tuple,  # tuple[int, int, (int) -> list[Event]]
         now_utc: int,
         start_local: int,
         in_progress: bool,
@@ -331,12 +331,11 @@ class Display(_Display):
         # The rail breaks beside the field, so it doesn't show through the glyph.
         gfx.set_pen(BLACK)
         gfx.rectangle(geom.rail_x - geom.rail_width // 2, y, geom.rail_width, geom.field_height)
-        glyph_width, glyph_height, _ = glyph
         icons_p4.draw_icon(
             gfx,
             glyph,
-            geom.rail_x - glyph_width * scale // 2,
-            y + (geom.field_height - glyph_height * scale) // 2,
+            geom.rail_x - icons_p4.icon_width(glyph) * scale // 2,
+            y + (geom.field_height - icons_p4.icon_height(glyph) * scale) // 2,
             scale,
             pen=_pen(event.color_index),
         )

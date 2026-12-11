@@ -126,6 +126,8 @@ _METRICS = (
         True,
     ),
 )
+# The table holds the handles it needs, so drop the module: the release after boot then reclaims it.
+del _icons_data
 
 
 def _format_value(value: float, decimals: int) -> str:
@@ -292,7 +294,7 @@ class Geometry:
         # The whole cell, since "warming..." descends.
         self.range_height = font_height * label_text_scale
         self.icon_height = _ICON_ROW_PX * ui_scale
-        self.icon_scale = self.icon_height // max(metric[1][0][1] for metric in _METRICS)
+        self.icon_scale = self.icon_height // max(icons_p4.icon_height(metric[1][0]) for metric in _METRICS)
         if self.icon_scale < 1:
             raise RuntimeError("sensors geometry: band icon taller than its row")
 
@@ -483,10 +485,10 @@ class _Quadrant:
             geom.range_height,
         )
         icon = self._icons[0]
-        self._icon_width = icon[0] * geom.icon_scale
-        self._icon_height = icon[1] * geom.icon_scale
-        unit_width = self._unit[0] * geom.label_text_scale
-        unit_height = self._unit[1] * geom.label_text_scale
+        self._icon_width = icons_p4.icon_width(icon) * geom.icon_scale
+        self._icon_height = icons_p4.icon_height(icon) * geom.icon_scale
+        unit_width = icons_p4.icon_width(self._unit) * geom.label_text_scale
+        unit_height = icons_p4.icon_height(self._unit) * geom.label_text_scale
         self._icon_x = _place(x, width, right, geom.margin, self._icon_width)
         self._icon_y = _place(
             y, height, top, geom.margin + (geom.icon_height - self._icon_height) // 2, self._icon_height
@@ -509,7 +511,7 @@ class _Quadrant:
         align = _ALIGN_RIGHT if right else _ALIGN_LEFT
         self._value_cell = _TextCell(self._gfx, value_rect, geom.value_text_scale, align, self._field)
         self._range_cell = _TextCell(self._gfx, range_rect, geom.label_text_scale, align, self._field)
-        self._icon: tuple[int, int, bytes] | None = None
+        self._icon: int | None = None
         self._valid: bool | None = None
         self._range_lo: float | None = None
         self._range_hi: float | None = None
@@ -563,7 +565,7 @@ class _Quadrant:
             icon = self._icon if self._icon is not None else self._icons[_TYPICAL_INDOOR_BAND_INDEX]
             text = _PLACEHOLDER_TEXT
             pen = DARK_GRAY
-        if icon is not self._icon:
+        if icon != self._icon:
             gfx = self._gfx
             gfx.set_pen(self._field)
             gfx.rectangle(self._icon_x, self._icon_y, self._icon_width, self._icon_height)

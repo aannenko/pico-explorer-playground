@@ -135,7 +135,7 @@ def test_bad_sensor_bands_halt_on_the_status_display(app_module, monkeypatch, ba
 
 
 def test_sensors_display_composes_from_config_and_samples_on_the_scheduler(app_module, monkeypatch) -> None:
-    blits: list[tuple[int, int, bytes]] = []
+    blits: list[int] = []
     monkeypatch.setattr(sensors.icons_p4, "draw_icon", lambda gfx, icon, x, y, scale=1: blits.append(icon))
     timer_factory, timers = make_timer_factory()
     tick_scheduler = TickScheduler(schedule=lambda callback, arg: callback(arg), timer_factory=timer_factory)

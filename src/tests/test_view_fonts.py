@@ -11,7 +11,7 @@ from scheduling.event import create_event
 from services.countdown_timer import DONE, PAUSED, RUNNING, CountdownTimer
 from services.sample_history import SampleHistory
 
-from _fakes import FakePicoGraphics
+from _fakes import FakePicoGraphics, add_icon
 
 _SENSORS_FONT = "sensors-font"
 _COUNTDOWN_FONT = "countdown-font"
@@ -101,7 +101,7 @@ def _build_calendar(panel: _Panel, clock: _Clock) -> calendar.Display:
             glyph_width=8,
             glyph_height=8,
         ),
-        streams=[((8, 8, bytes(32)), 0, lambda now_utc: [create_event("WORK", _NOW_SEC - 600, 4 * 3600)])],
+        streams=[(add_icon(8, 8, bytes(32)), 0, lambda now_utc: [create_event("WORK", _NOW_SEC - 600, 4 * 3600)])],
         get_utc_time=clock.now,
         to_local=lambda utc_epoch: utc_epoch,
         get_refresh_failed=lambda: False,

@@ -20,6 +20,7 @@ BOOT_ONLY_MODULE_NAMES = (
     "displays.typography",
     "hardware.explorer",
     "hardware",
+    "displays.shared._icons_data",
 )
 
 # MicroPython provides `const`; CPython doesn't.

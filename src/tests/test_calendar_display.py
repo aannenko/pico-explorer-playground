@@ -29,7 +29,7 @@ from conftest import DST_END, DST_START, utc_epoch
 from scheduling.event import create_event, Event
 from services.time_service import TimeService
 
-from _fakes import FakePicoGraphics, assert_first_frame, bitmap8_width, circle_pixels
+from _fakes import FakePicoGraphics, add_icon, assert_first_frame, bitmap8_width, circle_pixels
 from displays.shared._icons_data import GLYPH_PRECIP
 
 _BASE = time.mktime((2026, 6, 4, 0, 0, 0, 0, 0))  # Thursday
@@ -118,7 +118,7 @@ def _stream(events: list[Event]):  # -> (int) -> list[Event]
 
 
 # Inked down its left column only, so the rail's columns fall in its transparent part.
-_GLYPH = (8, 8, bytes([0x30, 0x00, 0x00, 0x00] * 8))
+_GLYPH = add_icon(8, 8, bytes([0x30, 0x00, 0x00, 0x00] * 8))
 # Unlike any event's colour here, so a field drawn in its event's colour can't pass.
 _FIELD_COLOR = STREAM_GREEN
 
@@ -331,7 +331,7 @@ class TestLifecycle:
         gfx = _Raster()
         display = calendar.Display(
             calendar.Geometry(gfx, "bitmap8", 8, 1, 5, 5),
-            [((5, 5, bytes(13)), _FIELD_COLOR, _stream([_ev("RAIN", _at(16, 0), color_index=STREAM_YELLOW)]))],
+            [(add_icon(5, 5, bytes(13)), _FIELD_COLOR, _stream([_ev("RAIN", _at(16, 0), color_index=STREAM_YELLOW)]))],
             get_utc_time=lambda: _NOW, to_local=lambda utc_epoch: utc_epoch, get_refresh_failed=lambda: False,
         )
 
@@ -474,7 +474,7 @@ class TestSlots:
         assert all(gfx.at(x, row) == DARK_GRAY for x in rail for row in range(y + 22, y + 31))
 
     def test_each_event_shows_its_streams_glyph(self):
-        right_glyph = (8, 8, bytes([0x00, 0x00, 0x00, 0x03] * 8))
+        right_glyph = add_icon(8, 8, bytes([0x00, 0x00, 0x00, 0x03] * 8))
         gfx = _drawn(
             [_ev("LEFT", _at(10, 0), color_index=STREAM_YELLOW)],
             (right_glyph, _FIELD_COLOR, [_ev("RIGHT", _at(11, 0), color_index=STREAM_BROWN)]),
@@ -499,7 +499,11 @@ class TestSlots:
 
     def test_a_glyph_smaller_than_its_cell_is_centred_on_the_rail(self):
         gfx = _drawn(
-            ((3, 2, bytes([0x33, 0x33, 0x33])), _FIELD_COLOR, [_ev("RAIN", _at(16, 0), color_index=STREAM_YELLOW)])
+            (
+                add_icon(3, 2, bytes([0x33, 0x33, 0x33])),
+                _FIELD_COLOR,
+                [_ev("RAIN", _at(16, 0), color_index=STREAM_YELLOW)],
+            )
         )
         y = _slot_y(0)
 

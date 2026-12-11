@@ -15,11 +15,14 @@ from displays.palette import (
     SKY_SHADE,
 )
 from displays.shared import _icons_data as icons
+from displays.shared.icons_p4 import icon_height, icon_width
+
+from _fakes import icon_record
 
 
-def _ink(art: tuple[int, int, bytes]) -> list[tuple[int, int, int]]:
+def _ink(icon: int) -> list[tuple[int, int, int]]:
     """``(col, row, slot)`` of each pixel the blitter draws."""
-    width, height, data = art
+    width, height, data = icon_record(icon)
     pixels: list[tuple[int, int, int]] = []
     for i in range(width * height):
         byte = data[i >> 1]
@@ -70,23 +73,23 @@ def test_metrics_table() -> None:
     )
 
 
-def _ink_box(art: tuple[int, int, bytes]) -> tuple[int, int, int, int]:
+def _ink_box(icon: int) -> tuple[int, int, int, int]:
     """``(left, top, right, bottom)`` of the pixels the blitter draws."""
-    cols = [col for col, _row, _slot in _ink(art)]
-    rows = [row for _col, row, _slot in _ink(art)]
+    cols = [col for col, _row, _slot in _ink(icon)]
+    rows = [row for _col, row, _slot in _ink(icon)]
     return (min(cols), min(rows), max(cols), max(rows))
 
 
 def test_band_icons_are_trimmed_to_their_ink_and_share_a_size_per_metric() -> None:
     # Widths may differ across metrics; one row budget must scale every band's native height alike.
-    assert len({icon[1] for _unit, band_icons, *_ in sensors._METRICS for icon in band_icons}) == 1
+    assert len({icon_height(icon) for _unit, band_icons, *_ in sensors._METRICS for icon in band_icons}) == 1
     for _unit, band_icons, *_rest in sensors._METRICS:
-        assert len({icon[:2] for icon in band_icons}) == 1
+        assert len({(icon_width(icon), icon_height(icon)) for icon in band_icons}) == 1
         for icon in band_icons:
-            assert _ink_box(icon) == (0, 0, icon[0] - 1, icon[1] - 1)
+            assert _ink_box(icon) == (0, 0, icon_width(icon) - 1, icon_height(icon) - 1)
 
 
 def test_units_are_dark_gray_art_trimmed_to_their_ink() -> None:
     for unit, *_rest in sensors._METRICS:
-        assert _ink_box(unit) == (0, 0, unit[0] - 1, unit[1] - 1)
+        assert _ink_box(unit) == (0, 0, icon_width(unit) - 1, icon_height(unit) - 1)
         assert {slot for _col, _row, slot in _ink(unit)} == {DARK_GRAY}
