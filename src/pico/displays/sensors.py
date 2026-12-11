@@ -28,12 +28,11 @@ from services.sample_history import MAX_SAMPLE, MISSING, SampleHistory
 
 _GRAPH_PAD_PCT = const(8)
 _TYPICAL_INDOOR_BAND_INDEX = const(1)
-# A linear metric's history samples count fifths of its last displayed digit (0.02 °C, 0.2 hPa), finer than a
-# graph's pixels.  Keep the count odd: then every display rounding boundary lies halfway between two samples, so a
-# range end read back from them shows what its reading showed.  On a log scale, samples count 3500ths of a natural
-# log, so a 16-bit sample reaches past 9999, the largest value shown; a range end's last digit may then differ from
-# its reading's.
+# How finely the history stores a reading: a fifth of its last shown digit (0.02 °C, 0.2 hPa). Keep it odd, so a
+# range end usually rounds like its reading.
 _SAMPLES_PER_DIGIT = const(5)
+
+# How finely the history stores gas: 3500 steps per natural log, so 16 bits reach past 9999, the largest value shown.
 _LOG_UNITS = const(3500)
 
 # _TextCell alignments: how many halves of the spare width go left of the text.
