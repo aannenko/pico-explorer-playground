@@ -143,20 +143,25 @@ def _build_countdown_display(geometry: countdown.Geometry, tick_scheduler: TickS
     )
 
 
-def _build_sensors_display(
-    pico_graphics: PicoGraphics,
-    ui_scale: int,
-    tick_scheduler: TickScheduler,
-    bme690_reader: PimoroniBME690,
-    time_service: TimeService,
-) -> sensors.Display:
-    geometry, quadrant_layouts = sensors_boot.build_layout(
+def _build_sensors_layout(
+    pico_graphics: PicoGraphics, ui_scale: int, tick_period_ms: int
+) -> tuple[sensors.Geometry, tuple[sensors.QuadrantLayout, ...]]:
+    return sensors_boot.build_layout(
         pico_graphics=pico_graphics,
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
-        tick_period_ms=tick_scheduler.tick_period_ms,
+        tick_period_ms=tick_period_ms,
     )
+
+
+def _build_sensors_display(
+    geometry: sensors.Geometry,
+    quadrant_layouts: tuple[sensors.QuadrantLayout, ...],
+    tick_scheduler: TickScheduler,
+    bme690_reader: PimoroniBME690,
+    time_service: TimeService,
+) -> sensors.Display:
     history = SampleHistory(
         bme690_reader.read,
         sensors.encode_reading,
@@ -266,8 +271,9 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
         center_texts=countdown.LABELS,
         side_texts=countdown_boot.SIDE_TEXTS,
     )
-
     tick_scheduler = TickScheduler()
+    sensors_geometry, quadrant_layouts = _build_sensors_layout(pico_graphics, ui_scale, tick_scheduler.tick_period_ms)
+
     time_service = TimeService(
         tz_offset_hours=config.TIME_ZONE_OFFSET_HOURS,
         dst_start_rule=config.DST_START_RULE,
@@ -275,14 +281,16 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
         dst_offset_hours=config.DST_OFFSET_HOURS,
     )
 
-    # Capture the first sensor sample, and check the Sensors layout, before the network boot.
+    # Capture the first sensor sample before the network boot.
     bme690_reader = PimoroniBME690(
         temp_offset_c=config.BME690_TEMP_OFFSET_C,
         hum_offset_pct=config.BME690_HUM_OFFSET_PCT,
         prsr_offset_hpa=config.BME690_PRSR_OFFSET_HPA,
         read_period_ms=config.BME690_READ_PERIOD_MS,
     )
-    sensors_display = _build_sensors_display(pico_graphics, ui_scale, tick_scheduler, bme690_reader, time_service)
+    sensors_display = _build_sensors_display(
+        sensors_geometry, quadrant_layouts, tick_scheduler, bme690_reader, time_service
+    )
 
     wifi_client = WifiClient()
     network_service = NetworkService(

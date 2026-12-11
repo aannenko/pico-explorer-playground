@@ -145,7 +145,9 @@ def test_sensors_display_composes_from_config_and_samples_on_the_scheduler(app_m
     tick_scheduler = TickScheduler(schedule=lambda callback, arg: callback(arg), timer_factory=timer_factory)
     panel = FakePicoGraphics()
 
-    display = app_module._build_sensors_display(panel, 1, tick_scheduler, _Reader(), _Clock())
+    display = app_module._build_sensors_display(
+        *app_module._build_sensors_layout(panel, 1, tick_scheduler.tick_period_ms), tick_scheduler, _Reader(), _Clock()
+    )
     display.initialize()
     assert icons.ICON_THERMO_ORANGE in blits
     assert ("text", ("26.0", 8, 54), {"scale": 3}) in panel.calls
@@ -171,6 +173,20 @@ def test_bad_ui_scale_stops_composition_before_any_graphics_or_io(app_module, mo
     # A sentinel without any panel API makes even an attempted bounds/measure call fail.
     with pytest.raises(RuntimeError, match="UI_SCALE"):
         app_module.build_app(object(), unexpected)
+
+
+def test_a_sensors_layout_error_stops_composition_before_the_sensor_starts(app_module, monkeypatch) -> None:
+    def unexpected(*args, **kwargs):
+        pytest.fail("A Sensors layout error reached sensor, hardware or network setup")
+
+    def no_room(**kwargs):
+        raise RuntimeError("sensors geometry: no room for graph")
+
+    for name in ("PimoroniBME690", "WifiClient", "NetworkService", "ExplorerBuzzer", "Pin"):
+        monkeypatch.setattr(app_module, name, unexpected)
+    monkeypatch.setattr(app_module.sensors_boot, "build_layout", no_room)
+    with pytest.raises(RuntimeError, match="sensors geometry"):
+        app_module.build_app(FakePicoGraphics(), unexpected)
 
 
 def test_one_configured_scale_reaches_every_view_and_stream_cap(app_module, monkeypatch) -> None:
@@ -280,7 +296,8 @@ def test_scaled_history_keeps_widest_graph_but_commits_on_narrowest_cadence(app_
     factory, timers = make_timer_factory()
     scheduler = TickScheduler(schedule=lambda callback, arg: callback(arg), timer_factory=factory)
     # 801-6 = 398 + 397: 199 and 198 complete two-pixel columns.
-    display = app_module._build_sensors_display(FakePicoGraphics(801, 480), 2, scheduler, _Reader(), _Clock())
+    layout = app_module._build_sensors_layout(FakePicoGraphics(801, 480), 2, scheduler.tick_period_ms)
+    display = app_module._build_sensors_display(*layout, scheduler, _Reader(), _Clock())
     history = display._history
     assert [len(metric) for metric in history.samples] == [199] * 4
     assert history.commit_count == 1
