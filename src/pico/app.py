@@ -14,7 +14,7 @@ import config
 from app_handles import App
 from displays import calendar, calendar_boot, countdown, countdown_boot, sensors, sensors_boot
 from displays.manager import DisplayManager
-from displays.palette import (
+from displays.shared.palette import (
     BLACK,
     GRAY,
     ORANGE,
@@ -71,9 +71,9 @@ _SENSOR_BANDS_KEYS = (
 _BOOT_ONLY_MODULES = (
     "app",
     "config",
-    "displays.palette",
+    "displays.shared.palette",
     "displays.status",
-    "displays.typography",
+    "displays.shared.typography",
     "hardware.explorer",
     "hardware",
     "displays.shared._icons_data",

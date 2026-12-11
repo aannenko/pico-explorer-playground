@@ -5,7 +5,7 @@ import pytest
 import config_defaults
 from displays.base import Display
 from displays.manager import DisplayManager
-from displays.palette import STREAM_BLUE, STREAM_GRAY, STREAM_GREEN, STREAM_PINK, STREAM_SKY, STREAM_YELLOW
+from displays.shared.palette import STREAM_BLUE, STREAM_GRAY, STREAM_GREEN, STREAM_PINK, STREAM_SKY, STREAM_YELLOW
 from displays.shared import _icons_data
 from scheduling.event import create_event, Event
 from scheduling.providers import waste

@@ -7,7 +7,7 @@ from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
 from displays.base import Display as _Display
-from displays.palette import (
+from displays.shared.palette import (
     BLACK,
     DARK_GRAY,
     GRAY,

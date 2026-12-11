@@ -3,7 +3,7 @@
 import pytest
 
 from conftest import FakeBody, make_timer_factory
-from displays.palette import STREAM_COLORS, STREAM_ORANGE, STREAM_RED, STREAM_YELLOW
+from displays.shared.palette import STREAM_COLORS, STREAM_ORANGE, STREAM_RED, STREAM_YELLOW
 from services.http_client import HttpConnectError, HttpParseError, Response
 from services.openmeteo_service import OpenMeteoService, _AirHours, _parse_hourly_csv, _precip_label, _WeatherHours
 from services.tick_scheduler import TickScheduler

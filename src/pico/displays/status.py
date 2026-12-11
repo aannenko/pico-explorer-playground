@@ -1,6 +1,6 @@
 from picographics import PicoGraphics  # type: ignore
 
-from displays.typography import LARGE_TEXT_SCALE
+from displays.shared.typography import LARGE_TEXT_SCALE
 
 
 class StatusDisplay:

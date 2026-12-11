@@ -8,7 +8,7 @@ def create_event(
     label: str,
     start_utc: int,
     duration_sec: int,
-    color_index: int = 0,  # index into displays.palette.STREAM_COLORS
+    color_index: int = 0,  # index into displays.shared.palette.STREAM_COLORS
 ) -> Event:
     """Create an immutable event, compared by its four field values.
 

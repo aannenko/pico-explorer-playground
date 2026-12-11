@@ -15,9 +15,9 @@ if str(PICO_SRC) not in sys.path:
 BOOT_ONLY_MODULE_NAMES = (
     "app",
     "config",
-    "displays.palette",
+    "displays.shared.palette",
     "displays.status",
-    "displays.typography",
+    "displays.shared.typography",
     "hardware.explorer",
     "hardware",
     "displays.shared._icons_data",

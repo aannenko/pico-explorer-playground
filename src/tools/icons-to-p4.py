@@ -24,7 +24,7 @@ import types
 from PIL import Image
 
 # Import the canonical 16-colour palette so the converter and the device can
-# never drift.  ``displays.palette`` keeps its module-level imports to
+# never drift.  ``displays.shared.palette`` keeps its module-level imports to
 # ``micropython.const`` only, so a tiny shim is all CPython needs.
 _TOOL_DIR = pathlib.Path(__file__).resolve().parent
 _PICO_DIR = _TOOL_DIR.parent / "pico"
@@ -35,7 +35,7 @@ if "micropython" not in sys.modules:
     _mp.const = lambda x: x  # type: ignore[attr-defined]
     sys.modules["micropython"] = _mp
 
-from displays.palette import ICON_SLOTS, PALETTE_RGB  # noqa: E402
+from displays.shared.palette import ICON_SLOTS, PALETTE_RGB  # noqa: E402
 
 # Exact-match map limited to ICON_SLOTS, so any other colour, a graph-fill shade
 # included, errors out instead of being silently accepted.

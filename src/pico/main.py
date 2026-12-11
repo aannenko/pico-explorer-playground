@@ -27,7 +27,7 @@ gc.collect()
 PICO_GRAPHICS = PicoGraphics(display=DISPLAY_PICO_EXPLORER, pen_type=PEN_P4)
 
 # Before anything renders.
-from displays.palette import program_palette  # noqa: E402
+from displays.shared.palette import program_palette  # noqa: E402
 
 program_palette(PICO_GRAPHICS)
 # A name here keeps its function's module alive, and palette is released once the app is composed.

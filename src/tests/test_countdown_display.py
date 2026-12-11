@@ -4,7 +4,7 @@ import pytest
 
 from displays.countdown import Colors, Display, DURATIONS_SEC, LABELS, Renderer
 from displays.countdown_boot import SIDE_TEXTS, build_geometry
-from displays.palette import BLACK, ORANGE, WHITE, GRAY
+from displays.shared.palette import BLACK, ORANGE, WHITE, GRAY
 from displays.countdown import RING_SEGMENTS, TEXT_ABOVE_CENTER, TEXT_BELOW_CENTER, TEXT_CENTER
 from services.countdown_timer import (
     CountdownTimer,

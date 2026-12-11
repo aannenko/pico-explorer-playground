@@ -8,7 +8,7 @@ from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
 from displays.countdown import RING_SEGMENTS, Geometry
-from displays.typography import LARGE_TEXT_SCALE
+from displays.shared.typography import LARGE_TEXT_SCALE
 
 _RING_THICKNESS_DIVISOR = const(30)
 _RING_OUTER_MARGIN_PX = const(2)

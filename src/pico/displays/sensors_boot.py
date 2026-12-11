@@ -8,7 +8,7 @@ from displays import sensors
 from displays.shared import icons_p4
 from displays.shared.header import MONTH_NAMES, WEEKDAY_NAMES
 from displays.shared.header_boot import WIDEST_MDAY_TEXT, WIDEST_TIME_TEXT, widest_name
-from displays.typography import LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
+from displays.shared.typography import LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
 
 _HISTORY_MS = const(24 * 3600 * 1000)
 _GUTTER_PX = const(3)

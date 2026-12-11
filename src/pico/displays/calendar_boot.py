@@ -7,7 +7,7 @@ from picographics import PicoGraphics  # type: ignore
 from displays.calendar import BADGE_TEXT, TOMORROW_TEXT, Geometry
 from displays.shared.header import WEEKDAY_NAMES
 from displays.shared.header_boot import WIDEST_TIME_TEXT, header_date_x, header_fits, widest_date, widest_name
-from displays.typography import LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
+from displays.shared.typography import LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
 
 _BODY_MARGIN_PX = const(3)
 # bitmap8's bottom cell row holds only descenders, which labels never use.

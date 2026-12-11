@@ -4,7 +4,7 @@ from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
 from displays.base import Display as _Display
-from displays.palette import BLACK, DARK_GRAY, GRAY, LABEL_FOR_SLOT, RED, STREAM_COLORS, WHITE
+from displays.shared.palette import BLACK, DARK_GRAY, GRAY, LABEL_FOR_SLOT, RED, STREAM_COLORS, WHITE
 from displays.shared import icons_p4
 from displays.shared.header import WEEKDAY_NAMES, format_header_time
 from scheduling.event import Event

@@ -6,7 +6,7 @@ import pytest
 
 import displays.calendar as calendar
 import displays.calendar_boot as calendar_boot
-from displays.palette import (
+from displays.shared.palette import (
     BLACK,
     BLUE,
     BROWN,

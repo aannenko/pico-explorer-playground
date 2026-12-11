@@ -6,7 +6,7 @@ import pytest
 
 import displays.sensors as sensors
 import displays.sensors_boot as sensors_boot
-from displays.palette import (
+from displays.shared.palette import (
     BLACK,
     DARK_GRAY,
     GRAY,

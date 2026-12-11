@@ -7,7 +7,7 @@ from types import ModuleType
 
 import pytest
 
-from displays.palette import PALETTE_RGB
+from displays.shared.palette import PALETTE_RGB
 from displays.shared import _icons_data, icons_p4
 
 from _fakes import add_icon

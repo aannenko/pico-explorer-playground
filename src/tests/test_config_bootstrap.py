@@ -598,7 +598,7 @@ def test_main_releases_boot_modules_and_its_references_before_measuring_the_heap
         calls.append("collect")
 
     monkeypatch.setitem(sys.modules, "app", app)
-    monkeypatch.setattr("displays.palette.program_palette", program_palette)
+    monkeypatch.setattr("displays.shared.palette.program_palette", program_palette)
     monkeypatch.setattr(gc, "collect", collect)
     monkeypatch.setattr(micropython, "mem_info", lambda: calls.append("mem_info"))
     monkeypatch.setattr(micropython, "qstr_info", lambda: calls.append("qstr_info"), raising=False)

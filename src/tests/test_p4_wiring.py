@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 from displays import sensors
-from displays.palette import (
+from displays.shared.palette import (
     DARK_GRAY,
     GREEN,
     GREEN_SHADE,

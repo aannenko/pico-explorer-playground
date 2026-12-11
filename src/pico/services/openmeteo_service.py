@@ -2,7 +2,7 @@ import time
 
 from micropython import const
 
-from displays.palette import STREAM_SEVERITY
+from displays.shared.palette import STREAM_SEVERITY
 from scheduling import event_runs
 from scheduling.event import Event
 from services._event_stream_service import EventStreamService

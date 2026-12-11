@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import displays.palette as palette
-from displays.palette import (
+import displays.shared.palette as palette
+from displays.shared.palette import (
     BLACK,
     BLUE,
     DARK_GRAY,

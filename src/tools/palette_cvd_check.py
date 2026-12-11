@@ -16,7 +16,7 @@ import sys
 import types
 
 # Import the canonical palette RGBs so this checker can never drift from the
-# device.  ``displays.palette`` keeps module-level imports to
+# device.  ``displays.shared.palette`` keeps module-level imports to
 # ``micropython.const`` only, so a small shim is all CPython needs.
 _TOOL_DIR = pathlib.Path(__file__).resolve().parent
 _PICO_DIR = _TOOL_DIR.parent / "pico"
@@ -27,7 +27,7 @@ if "micropython" not in sys.modules:
     _mp.const = lambda x: x  # type: ignore[attr-defined]
     sys.modules["micropython"] = _mp
 
-from displays.palette import (  # noqa: E402
+from displays.shared.palette import (  # noqa: E402
     GREEN_SHADE,
     ORANGE_SHADE,
     PALETTE_RGB,
