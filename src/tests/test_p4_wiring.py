@@ -33,7 +33,7 @@ def _ink(icon: int) -> list[tuple[int, int, int]]:
 
 
 def test_metrics_table() -> None:
-    assert sensors._METRICS == (
+    assert sensors.METRICS == (
         (
             icons.UNIT_CELSIUS,
             (icons.ICON_THERMO_BLUE, icons.ICON_THERMO_GREEN, icons.ICON_THERMO_ORANGE, icons.ICON_THERMO_RED),
@@ -82,14 +82,14 @@ def _ink_box(icon: int) -> tuple[int, int, int, int]:
 
 def test_band_icons_are_trimmed_to_their_ink_and_share_a_size_per_metric() -> None:
     # Widths may differ across metrics; one row budget must scale every band's native height alike.
-    assert len({icon_height(icon) for _unit, band_icons, *_ in sensors._METRICS for icon in band_icons}) == 1
-    for _unit, band_icons, *_rest in sensors._METRICS:
+    assert len({icon_height(icon) for _unit, band_icons, *_ in sensors.METRICS for icon in band_icons}) == 1
+    for _unit, band_icons, *_rest in sensors.METRICS:
         assert len({(icon_width(icon), icon_height(icon)) for icon in band_icons}) == 1
         for icon in band_icons:
             assert _ink_box(icon) == (0, 0, icon_width(icon) - 1, icon_height(icon) - 1)
 
 
 def test_units_are_dark_gray_art_trimmed_to_their_ink() -> None:
-    for unit, *_rest in sensors._METRICS:
+    for unit, *_rest in sensors.METRICS:
         assert _ink_box(unit) == (0, 0, icon_width(unit) - 1, icon_height(unit) - 1)
         assert {slot for _col, _row, slot in _ink(unit)} == {DARK_GRAY}

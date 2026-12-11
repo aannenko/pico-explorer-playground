@@ -5,7 +5,8 @@ import time
 import pytest
 
 from _fakes import FakePicoGraphics
-from displays.shared.header import format_header_time, header_date_x, header_fits
+from displays.shared.header import format_header_time
+from displays.shared.header_boot import header_date_x, header_fits
 
 _DAY_SEC = 86400
 

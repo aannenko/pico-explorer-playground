@@ -5,30 +5,34 @@ from array import array
 
 import pytest
 
-import displays.ring as ring
+import displays.countdown_boot as countdown_boot
 from _fakes import FakePicoGraphics as FakeDisplay
-from displays.ring import Geometry, RING_SEGMENTS
+from displays import countdown
+from displays.countdown import RING_SEGMENTS
+from displays.countdown_boot import build_geometry
 
 
 def test_geometry_sets_expected_dimensions_and_ring_values() -> None:
     display = FakeDisplay(240, 240)
-    g = Geometry(display, "bitmap8", 8, 1, ("2 hours",), ("Paused",))
+    g = build_geometry(display, "bitmap8", 8, 1, ("2 hours",), ("Paused",))
 
     assert g.width == 240
-    assert g.height == 240
     assert g.x_center == 120
     assert g.y_center == 120
 
-    assert g.ring_thickness == 8  # min(240,240)//30
-    assert g.outer_circle_r == min(g.x_center, g.y_center) - ring._RING_OUTER_MARGIN_PX
-    assert g.inner_circle_r == g.outer_circle_r - g.ring_thickness
-    assert g.outer_poly_r == g.outer_circle_r + 2
-    assert g.inner_poly_r == g.inner_circle_r - 1
+    assert g.outer_circle_r == min(g.x_center, g.y_center) - countdown_boot._RING_OUTER_MARGIN_PX
+    assert g.inner_circle_r == g.outer_circle_r - 8  # min(240,240)//30
+
+
+def test_geometry_sets_exactly_its_declared_fields() -> None:
+    g = build_geometry(FakeDisplay(240, 240), "bitmap8", 8, 1, ("2 hours",), ("Paused",))
+
+    assert vars(g).keys() == countdown.Geometry.__annotations__.keys()
 
 
 def test_geometry_center_rounds_up_for_odd_dimensions() -> None:
     display = FakeDisplay(241, 239)
-    g = Geometry(display, "bitmap8", 8, 1, ("2 hours",), ("Paused",))
+    g = build_geometry(display, "bitmap8", 8, 1, ("2 hours",), ("Paused",))
 
     assert g.x_center == 121
     assert g.y_center == 120
@@ -36,7 +40,7 @@ def test_geometry_center_rounds_up_for_odd_dimensions() -> None:
 
 def test_geometry_text_rects_are_even_and_centered() -> None:
     display = FakeDisplay(240, 240)
-    g = Geometry(display, "bitmap6", 6, 1, ("2 hours",), ("Paused",))
+    g = build_geometry(display, "bitmap6", 6, 1, ("2 hours",), ("Paused",))
 
     assert g.text_scale == 3
     assert g.text_height == 6 * g.text_scale
@@ -53,12 +57,12 @@ def test_geometry_text_rects_are_even_and_centered() -> None:
 
 def test_scaled_ring_keeps_its_margin_and_partial_erase_on_an_odd_wide_panel() -> None:
     panel = FakeDisplay(801, 480)
-    geom = Geometry(panel, "bitmap8", 8, 2, ("2 hours",), ("-00:00:00",))
-    renderer = ring.Renderer(geom, ring.Colors(0, 9, 1, 2))
+    geom = build_geometry(panel, "bitmap8", 8, 2, ("2 hours",), ("-00:00:00",))
+    renderer = countdown.Renderer(geom, countdown.Colors(0, 9, 1, 2))
     renderer.reset()
-    renderer.write_text(ring.TEXT_BELOW_CENTER, "-00:00:00")
+    renderer.write_text(countdown.TEXT_BELOW_CENTER, "-00:00:00")
     renderer.clear_ring_segments(1)
-    renderer.clear_text(ring.TEXT_BELOW_CENTER)
+    renderer.clear_text(countdown.TEXT_BELOW_CENTER)
 
     assert [args for op, args, _ in panel.calls if op == "circle"] == [(401, 240, 236), (401, 240, 220)]
     # Overdraw is physical +2/-1, not doubled; copied polygon keeps the original erase coordinates.
@@ -73,7 +77,7 @@ def test_scaled_ring_keeps_its_margin_and_partial_erase_on_an_odd_wide_panel() -
 
 def test_ring_refuses_zero_chords_and_text_that_would_overrun_its_erase_box() -> None:
     def geometry(width, height, center, side):
-        return Geometry(FakeDisplay(width, height), "bitmap8", 8, 1, (center,), (side,))
+        return build_geometry(FakeDisplay(width, height), "bitmap8", 8, 1, (center,), (side,))
 
     # At height 132 the inner radius equals the side-line offset. One more row gives "A" enough room.
     with pytest.raises(RuntimeError, match="ring geometry"):
@@ -103,9 +107,9 @@ def test_geometry_storage_boundary_and_binary_initializers_preserve_coordinates(
         initializers.append((code, initializer))
         return array(code, initializer)
 
-    monkeypatch.setattr(ring, "array", make_array)
+    monkeypatch.setattr(countdown_boot, "array", make_array)
 
-    geom = Geometry(FakeDisplay(width, height), "bitmap8", 8, 1, ("2 hours",), ("Paused",))
+    geom = build_geometry(FakeDisplay(width, height), "bitmap8", 8, 1, ("2 hours",), ("Paused",))
 
     assert len(initializers) == 4
     for code, initializer in initializers:

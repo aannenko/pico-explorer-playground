@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import ast
 import builtins
 import gc
+import importlib.util
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -62,13 +64,14 @@ def _install_hardware_and_network_stand_ins(app_module, monkeypatch) -> None:
     monkeypatch.setattr(app_module, "Pin", _Pin)
 
 
-def _paths_to_modules(targets: list[ModuleType], roots: dict) -> list[str]:
-    """Return a path to each module of ``targets``, or its globals, that ``roots`` reach without entering any other
-    loaded module.
+def _paths_to(
+    is_target,  # (object) -> bool
+    roots: dict,
+) -> list[str]:
+    """Return a path to each object ``is_target`` accepts that ``roots`` reach without entering a loaded module.
 
     A function reaches its module's globals through ``__globals__``, and an instance its class's functions.
     """
-    target_ids = {id(module) for module in targets} | {id(vars(module)) for module in targets}
     loaded_ids = {id(vars(module)) for module in list(sys.modules.values()) if isinstance(module, ModuleType)}
     loaded_ids.add(id(sys.modules))
     stack = [(ref, name) for name, root in roots.items() for ref in gc.get_referents(root)]
@@ -79,7 +82,7 @@ def _paths_to_modules(targets: list[ModuleType], roots: dict) -> list[str]:
         if id(obj) in seen:
             continue
         seen.add(id(obj))
-        if id(obj) in target_ids:
+        if is_target(obj):
             paths.append(path)
         elif not isinstance(obj, ModuleType) and id(obj) not in loaded_ids:
             stack.extend((ref, path + " > " + type(ref).__name__) for ref in gc.get_referents(obj))
@@ -91,7 +94,7 @@ def _recording_import(
     attempts: list[str],
 ):  # -> (name, globals, locals, fromlist, level) -> ModuleType
     """Return an ``__import__`` that appends to ``attempts`` each module of ``module_names`` it's asked for,
-    ``from package import module`` included, then imports as usual.
+    ``from package import module`` and relative imports included, then imports as usual.
     """
     real_import = builtins.__import__
 
@@ -102,7 +105,8 @@ def _recording_import(
         fromlist: tuple[str, ...] | None = (),
         level: int = 0,
     ) -> ModuleType:
-        named = [name] + [name + "." + leaf for leaf in fromlist or ()]
+        absolute = importlib.util.resolve_name("." * level + name, globals["__package__"]) if level else name
+        named = [absolute] + [absolute + "." + leaf for leaf in fromlist or ()]
         attempts.extend(module for module in named if module in module_names)
         return real_import(name, globals, locals, fromlist, level)
 
@@ -226,7 +230,9 @@ def test_released_boot_modules_stay_unloaded_and_unreachable_while_the_views_run
         path = getattr(module, "__file__", None)
         if path and Path(path).resolve().is_relative_to(PICO_SRC) and name not in skipped:
             roots[name] = vars(module)
-    assert _paths_to_modules(boot_modules, roots) == []
+    boot_ids = {id(module) for module in boot_modules} | {id(vars(module)) for module in boot_modules}
+    assert _paths_to(lambda obj: id(obj) in boot_ids, roots) == []
+    assert _paths_to(lambda obj: isinstance(obj, sensors.QuadrantLayout), roots) == []
     # Importing one again would run it afresh, config without its merged defaults.
     import_attempts: list[str] = []
     with monkeypatch.context() as import_guard:
@@ -242,6 +248,32 @@ def test_released_boot_modules_stay_unloaded_and_unreachable_while_the_views_run
             manager.on_button_b_ref(0)
     # Views such as the calendar catch a failing import, so a raise alone doesn't fail the test.
     assert import_attempts == []
+
+
+def test_every_boot_module_is_released_and_only_composition_imports_one() -> None:
+    def module_name(path: Path) -> str:
+        return ".".join(path.relative_to(PICO_SRC).with_suffix("").parts)
+
+    boot_names = {module_name(path) for path in PICO_SRC.rglob("*_boot.py")}
+    assert boot_names <= set(BOOT_ONLY_MODULE_NAMES)
+    imports: list[tuple[str, str]] = []
+    for path in PICO_SRC.rglob("*.py"):
+        name = module_name(path)
+        if name in ("app", "config") or name in boot_names:
+            continue
+        # Importing app runs it, and through it the boot modules: main.py alone does, to compose the app.
+        forbidden = boot_names if name == "main" else boot_names | {"app"}
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imported = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                package = ".".join(name.split(".")[:-node.level]) if node.level else ""
+                base = ".".join(part for part in (package, node.module) if part)
+                imported = [base] + [base + "." + alias.name for alias in node.names]
+            else:
+                continue
+            imports.extend((name, module) for module in imported if module in forbidden)
+    assert imports == []
 
 
 def test_scaled_history_keeps_widest_graph_but_commits_on_narrowest_cadence(app_module) -> None:

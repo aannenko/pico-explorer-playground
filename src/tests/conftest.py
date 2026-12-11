@@ -21,6 +21,10 @@ BOOT_ONLY_MODULE_NAMES = (
     "hardware.explorer",
     "hardware",
     "displays.shared._icons_data",
+    "displays.countdown_boot",
+    "displays.sensors_boot",
+    "displays.calendar_boot",
+    "displays.shared.header_boot",
 )
 
 # MicroPython provides `const`; CPython doesn't.

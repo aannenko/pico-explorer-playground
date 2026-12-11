@@ -3,9 +3,11 @@ from __future__ import annotations
 import pytest
 
 import displays.calendar as calendar
+import displays.calendar_boot as calendar_boot
 import displays.countdown as countdown
-import displays.ring as ring
+import displays.countdown_boot as countdown_boot
 import displays.sensors as sensors
+import displays.sensors_boot as sensors_boot
 from displays.manager import DisplayManager
 from scheduling.event import create_event
 from services.countdown_timer import DONE, PAUSED, RUNNING, CountdownTimer
@@ -65,7 +67,7 @@ class _Reader:
 
 
 def _build_sensors(panel: _Panel, clock: _Clock) -> sensors.Display:
-    geom = sensors.Geometry(
+    geom, quadrant_layouts = sensors_boot.build_layout(
         pico_graphics=panel,
         font=_SENSORS_FONT,
         font_height=8,
@@ -75,6 +77,7 @@ def _build_sensors(panel: _Panel, clock: _Clock) -> sensors.Display:
     reader = _Reader()
     return sensors.Display(
         geometry=geom,
+        quadrant_layouts=quadrant_layouts,
         get_local_time=clock.now,
         history=SampleHistory(reader.read, sensors.encode_reading, capacity=geom.graph_columns, ticks_per_commit=1),
         band_edges=((18.0, 25.0, 29.0), (1000.0, 1013.0, 1025.0), (30.0, 50.0, 70.0), (100.0, 200.0, 350.0)),
@@ -83,9 +86,11 @@ def _build_sensors(panel: _Panel, clock: _Clock) -> sensors.Display:
 
 def _build_countdown(panel: _Panel, timer: CountdownTimer) -> countdown.Display:
     return countdown.Display(
-        renderer=ring.Renderer(
-            geometry=ring.Geometry(panel, _COUNTDOWN_FONT, 8, 1, countdown.LABELS, ("-00:00:00", "Paused", "Done!")),
-            colors=ring.Colors(background=0, ring=1, primary_text=2, secondary_text=3),
+        renderer=countdown.Renderer(
+            geometry=countdown_boot.build_geometry(
+                panel, _COUNTDOWN_FONT, 8, 1, countdown.LABELS, countdown_boot.SIDE_TEXTS
+            ),
+            colors=countdown.Colors(background=0, ring=1, primary_text=2, secondary_text=3),
         ),
         countdown_timer=timer,
     )
@@ -93,7 +98,7 @@ def _build_countdown(panel: _Panel, timer: CountdownTimer) -> countdown.Display:
 
 def _build_calendar(panel: _Panel, clock: _Clock) -> calendar.Display:
     return calendar.Display(
-        geometry=calendar.Geometry(
+        geometry=calendar_boot.build_geometry(
             pico_graphics=panel,
             font=_CALENDAR_FONT,
             font_height=8,

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from displays import ring
-from displays.countdown import Display, DURATIONS_SEC, LABELS
+from displays.countdown import Colors, Display, DURATIONS_SEC, LABELS, Renderer
+from displays.countdown_boot import SIDE_TEXTS, build_geometry
 from displays.palette import BLACK, ORANGE, WHITE, GRAY
-from displays.ring import RING_SEGMENTS, TEXT_ABOVE_CENTER, TEXT_BELOW_CENTER, TEXT_CENTER
+from displays.countdown import RING_SEGMENTS, TEXT_ABOVE_CENTER, TEXT_BELOW_CENTER, TEXT_CENTER
 from services.countdown_timer import (
     CountdownTimer,
     INITIAL,
@@ -28,8 +28,8 @@ def test_countdown_first_frame_matches_explorer(elapsed, digests) -> None:
     panel = FakePicoGraphics()
     clock = [1000]
     timer = CountdownTimer(get_time=lambda: clock[0])
-    geometry = ring.Geometry(panel, "bitmap8", 8, 1, LABELS, ("-00:00:00", "Paused", "Done!"))
-    display = Display(ring.Renderer(geometry, ring.Colors(BLACK, ORANGE, WHITE, GRAY)), timer)
+    geometry = build_geometry(panel, "bitmap8", 8, 1, LABELS, SIDE_TEXTS)
+    display = Display(Renderer(geometry, Colors(BLACK, ORANGE, WHITE, GRAY)), timer)
     if elapsed:
         timer.start()
         clock[0] += elapsed  # first entry while already running: includes a two-segment erase polygon

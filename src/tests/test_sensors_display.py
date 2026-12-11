@@ -5,6 +5,7 @@ import math
 import pytest
 
 import displays.sensors as sensors
+import displays.sensors_boot as sensors_boot
 from displays.palette import (
     BLACK,
     DARK_GRAY,
@@ -107,12 +108,12 @@ class _Rig:
         scale: int = 1,
     ) -> None:
         self.gfx = FakePicoGraphics(*size)
-        self.geom = sensors.Geometry(self.gfx, "bitmap8", 8, scale, 500)
+        self.geom, quadrant_layouts = sensors_boot.build_layout(self.gfx, "bitmap8", 8, scale, 500)
         self.reader = _Reader(reading)
         self.history = _history(self.reader, temp, press, hum, gas, capacity=self.geom.graph_columns)
         self.reader.reading = reading
         self.clock = _Clock(now)
-        self.display = sensors.Display(self.geom, self.clock.now, self.history, _BANDS)
+        self.display = sensors.Display(self.geom, quadrant_layouts, self.clock.now, self.history, _BANDS)
         self.gfx.calls.clear()
 
     def entered(self) -> _Rig:
@@ -228,11 +229,26 @@ def test_format_badge() -> None:
 
 
 def test_geometry_matches_the_approved_design() -> None:
-    geom = _Rig().geom
+    geom, layouts = sensors_boot.build_layout(FakePicoGraphics(), "bitmap8", 8, 1, 500)
     assert geom.graph_height == 23
     assert geom.badge_rects == ((105, 87, 30, 14), (89, 109, 63, 21), (91, 138, 58, 16))
     assert geom.badge_r == 54
-    assert (geom.value_offset, geom.range_offset, geom.graph_offset) == (44, 73, 95)
+    placements = [
+        ((layout.x, layout.y, layout.width, layout.height), layout.align_right, layout.value_rect, layout.range_rect,
+         (layout.icon_x, layout.icon_y, layout.icon_width, layout.icon_height), (layout.unit_x, layout.unit_y),
+         layout.graph_y)
+        for layout in (layouts[0], layouts[3])
+    ]
+    assert placements == [
+        ((0, 0, 119, 119), False, (8, 54, 63, 21), (8, 32, 98, 16), (8, 83, 20, 28), (36, 90), 1),
+        ((122, 122, 118, 118), True, (169, 166, 63, 21), (134, 195, 98, 16), (206, 130, 26, 28), (182, 137), 217),
+    ]
+
+
+def test_layout_sets_exactly_the_declared_fields() -> None:
+    geom, layouts = sensors_boot.build_layout(FakePicoGraphics(), "bitmap8", 8, 1, 500)
+    assert vars(geom).keys() == sensors.Geometry.__annotations__.keys()
+    assert [vars(layout).keys() for layout in layouts] == [sensors.QuadrantLayout.__annotations__.keys()] * 4
 
 
 def test_sensors_first_frame_matches_explorer() -> None:
@@ -319,7 +335,7 @@ def test_extreme_graph_axis_fits_native_signed_products_without_losing_pixel_res
 
 def test_scaled_graph_requires_a_whole_column_and_trace_height() -> None:
     def geometry(width, height):
-        return sensors.Geometry(FakePicoGraphics(width, height), "bitmap8", 8, 2, 500)
+        return sensors_boot.build_layout(FakePicoGraphics(width, height), "bitmap8", 8, 2, 500)[0]
 
     assert geometry(480, 390).graph_height == 2
     for width, height in ((480, 389), (8, 480)):
@@ -328,11 +344,11 @@ def test_scaled_graph_requires_a_whole_column_and_trace_height() -> None:
 
 
 def test_band_art_scale_uses_native_height_but_unit_scale_uses_text_height(monkeypatch, blits) -> None:
-    original = sensors._METRICS
+    original = sensors.METRICS
 
     def replace_bands(height):
         art = add_icon(10, height, b"\x33" * (5 * height))
-        monkeypatch.setattr(sensors, "_METRICS", tuple((unit, (art,) * 4, *rest) for unit, _, *rest in original))
+        monkeypatch.setattr(sensors, "METRICS", tuple((unit, (art,) * 4, *rest) for unit, _, *rest in original))
         return art
 
     art = replace_bands(20)
@@ -402,11 +418,10 @@ def test_a_value_that_reaches_the_badge_is_refused() -> None:
     class _WideValuePanel(FakePicoGraphics):
         def measure_text(self, text: str, scale: int) -> int:
             # As wide as at scale 4: the range still fits, so only the value can reach the badge.
-            return super().measure_text(text, 4 if text == sensors._WIDEST_VALUE_TEXT else scale)
+            return super().measure_text(text, 4 if text == sensors_boot._WIDEST_VALUE_TEXT else scale)
 
-    geom = sensors.Geometry(_WideValuePanel(), "bitmap8", 8, 1, 500)
     with pytest.raises(RuntimeError, match="overlap or leave"):
-        sensors.Display(geom, lambda: 0, _history(_Reader(_READING)), _BANDS)
+        sensors_boot.build_layout(_WideValuePanel(), "bitmap8", 8, 1, 500)
 
 
 def test_short_panel_leaves_no_room_for_a_graph() -> None:
@@ -415,20 +430,20 @@ def test_short_panel_leaves_no_room_for_a_graph() -> None:
             return (240, 160)
 
     with pytest.raises(RuntimeError, match="no room for graph"):
-        sensors.Geometry(_ShortPanel(), "bitmap8", 8, 1, 500)
+        sensors_boot.build_layout(_ShortPanel(), "bitmap8", 8, 1, 500)
 
 
 def test_check_layout_refuses_overlap_leaving_the_quadrant_or_the_badge() -> None:
     geom = _Rig().geom
     quadrant = (0, 0, 119, 119)
-    sensors._check_layout(((4, 4, 10, 10), (14, 4, 10, 10)), quadrant, geom)
+    sensors_boot._check_layout(((4, 4, 10, 10), (14, 4, 10, 10)), quadrant, geom)
     for rects in (
         ((4, 4, 10, 10), (13, 4, 10, 10)),
         ((112, 4, 10, 10),),
         ((90, 90, 10, 10),),
     ):
         with pytest.raises(RuntimeError, match="overlap or leave"):
-            sensors._check_layout(rects, quadrant, geom)
+            sensors_boot._check_layout(rects, quadrant, geom)
 
 
 # First frame
@@ -756,10 +771,10 @@ def test_a_full_history_fed_by_the_reader_backfills_its_newest_gas_sample() -> N
 
 def test_a_history_shorter_than_a_graph_is_refused() -> None:
     gfx = FakePicoGraphics()
-    geom = sensors.Geometry(gfx, "bitmap8", 8, 1, 500)
+    geom, quadrant_layouts = sensors_boot.build_layout(gfx, "bitmap8", 8, 1, 500)
     history = SampleHistory(_Reader(_READING).read, sensors.encode_reading, capacity=118, ticks_per_commit=1)
     with pytest.raises(ValueError, match="fewer samples than a graph has columns"):
-        sensors.Display(geom, lambda: 0, history, _BANDS)
+        sensors.Display(geom, quadrant_layouts, lambda: 0, history, _BANDS)
 
 
 # Badge

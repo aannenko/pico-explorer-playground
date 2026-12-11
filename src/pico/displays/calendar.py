@@ -6,20 +6,14 @@ from picographics import PicoGraphics  # type: ignore
 from displays.base import Display as _Display
 from displays.palette import BLACK, DARK_GRAY, GRAY, LABEL_FOR_SLOT, RED, STREAM_COLORS, WHITE
 from displays.shared import icons_p4
-from displays.shared.header import (
-    WEEKDAY_NAMES,
-    WIDEST_TIME_TEXT,
-    format_header_time,
-    header_date_x,
-    header_fits,
-    widest_date,
-    widest_name,
-)
-from displays.typography import LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
+from displays.shared.header import WEEKDAY_NAMES, format_header_time
 from scheduling.event import Event
 from utilities.log import log_exception
 
 HORIZON_SEC = const(7 * 24 * 3600)
+
+TOMORROW_TEXT = "Tomorrow"
+BADGE_TEXT = "!"
 
 _SEC_PER_MIN = const(60)
 _SEC_PER_DAY = const(24 * 3600)
@@ -27,21 +21,6 @@ _MIN_PER_HOUR = const(60)
 _HOURS_PER_DAY = const(24)
 _MS_PER_SEC = const(1000)
 
-_BODY_MARGIN_PX = const(3)
-# bitmap8's bottom cell row holds only descenders, which labels never use.
-_DESCENDER_ROWS = const(1)
-# Above and below a field's text.
-_FIELD_PAD_PX = const(4)
-# From a field's left and right edges to its texts.
-_TEXT_INSET_PX = const(4)
-# Between a label and the time left or to go.
-_NOTE_GAP_PX = const(6)
-_BAR_PX = const(4)
-_SLOT_GAP_PX = const(5)
-_RAIL_PX = const(2)
-# Either side of a glyph: to the start times and to the fields.
-_GLYPH_GAP_PX = const(8)
-_BADGE_R_PX = const(7)
 _NO_STREAM = const(-1)
 
 
@@ -70,77 +49,36 @@ def _fitting_prefix(gfx: PicoGraphics, text: str, room_px: int, text_scale: int)
 
 
 class Geometry:
-    """Pixel layout of the Calendar view: a header over ``slot_count`` equal slots, each a colour field with room
-    for a progress bar under it, right of a rail of stream glyphs with the start times left of it.  The header keeps
-    room after the widest date for the badge that marks a failed source.
-
-    ``glyph_width`` and ``glyph_height`` bound the art in its native pixels; glyphs are drawn at the small text's
-    scale.  Raises ``RuntimeError`` unless the header, failed-source badge, glyphs, day headings and at least two
-    slots fit.
+    """Pixel layout of the Calendar view, as ``calendar_boot.build_geometry`` builds it: a header over ``slot_count``
+    equal slots, each a colour field with room for a progress bar under it, right of a rail of stream glyphs with the
+    start times left of it.  The header keeps room after the widest date for the badge that marks a failed source.
     """
 
-    def __init__(
-        self,
-        pico_graphics: PicoGraphics,
-        font: str,
-        font_height: int,
-        ui_scale: int,
-        glyph_width: int,
-        glyph_height: int,
-    ) -> None:
-        self.pico_graphics = pico_graphics
-        self.width, self.height = pico_graphics.get_bounds()
-        self.font = font
-        header_text_scale = LARGE_TEXT_SCALE * ui_scale
-        label_text_scale = SMALL_TEXT_SCALE * ui_scale
-
-        # The badge sits after the date, as far from it as the header's characters are from one another.
-        self.badge_r = _BADGE_R_PX * ui_scale
-        badge_room = 2 * self.badge_r + 1 + header_text_scale
-        if not header_fits(pico_graphics, font, header_text_scale, self.width - badge_room):
-            raise RuntimeError("calendar geometry: no room for header (font/scale too large)")
-        self.header_text_scale = header_text_scale
-        self.date_x = header_date_x(pico_graphics, font, header_text_scale)
-        self.label_text_scale = label_text_scale
-        self.badge_x = self.width - self.badge_r - 1
-        self.badge_y = ((font_height - _DESCENDER_ROWS) * header_text_scale - 1) // 2
-        self.badge_text_x = self.badge_x - pico_graphics.measure_text("!", scale=label_text_scale) // 2
-        self.badge_text_y = self.badge_y - (font_height - _DESCENDER_ROWS) * label_text_scale // 2
-
-        # A start time, or the weekday of an event in progress since before today, ends at time_right.
-        self.time_right = max(
-            pico_graphics.measure_text(WIDEST_TIME_TEXT, scale=label_text_scale),
-            pico_graphics.measure_text(widest_name(pico_graphics, WEEKDAY_NAMES, label_text_scale),
-                                       scale=label_text_scale),
-        )
-        glyph_cell_width = glyph_width * label_text_scale
-        glyph_gap = _GLYPH_GAP_PX * ui_scale
-        self.rail_width = _RAIL_PX * ui_scale
-        self.rail_x = self.time_right + glyph_gap + glyph_cell_width // 2
-        self.field_x = self.time_right + 2 * glyph_gap + glyph_cell_width
-
-        self.field_pad = _FIELD_PAD_PX * ui_scale
-        self.text_inset = _TEXT_INSET_PX * ui_scale
-        self.note_gap = _NOTE_GAP_PX * ui_scale
-        self.bar_height = _BAR_PX * ui_scale
-        self.field_height = (font_height - _DESCENDER_ROWS) * label_text_scale + 2 * self.field_pad
-        slot_gap = _SLOT_GAP_PX * ui_scale
-        self.slot_pitch = self.field_height + self.bar_height + slot_gap
-        self.body_top = font_height * header_text_scale + _BODY_MARGIN_PX * ui_scale
-        # A day header takes a slot, and the event after it another.
-        self.slot_count = (self.height - self.body_top + slot_gap) // self.slot_pitch
-        if self.slot_count < 2:
-            raise RuntimeError("calendar geometry: no room for two slots (font/scale too large)")
-        if glyph_height * label_text_scale > self.field_height:
-            raise RuntimeError("calendar geometry: glyph taller than field")
-        room = self.width - self.field_x
-        if room <= 2 * self.text_inset or any(
-            pico_graphics.measure_text(text, scale=label_text_scale) > room
-            for text in ("Tomorrow", widest_date(pico_graphics, label_text_scale))
-        ):
-            raise RuntimeError("calendar geometry: no room for field or day heading")
-        if self.badge_y < self.badge_r or self.badge_text_y < 0:
-            raise RuntimeError("calendar geometry: badge taller than header")
+    pico_graphics: PicoGraphics
+    width: int
+    height: int
+    font: str
+    header_text_scale: int
+    label_text_scale: int
+    date_x: int
+    badge_r: int
+    badge_x: int
+    badge_y: int
+    badge_text_x: int
+    badge_text_y: int
+    # A start time, or the weekday of an event in progress since before today, ends at time_right.
+    time_right: int
+    rail_width: int
+    rail_x: int
+    field_x: int
+    field_pad: int
+    text_inset: int
+    note_gap: int
+    bar_height: int
+    field_height: int
+    slot_pitch: int
+    body_top: int
+    slot_count: int
 
 
 class Display(_Display):
@@ -293,12 +231,12 @@ class Display(_Display):
         if source_failed:
             gfx.circle(geom.badge_x, geom.badge_y, geom.badge_r)
             gfx.set_pen(LABEL_FOR_SLOT[RED])
-            gfx.text("!", geom.badge_text_x, geom.badge_text_y, scale=geom.label_text_scale)
+            gfx.text(BADGE_TEXT, geom.badge_text_x, geom.badge_text_y, scale=geom.label_text_scale)
 
     def _draw_day_header(self, slot: int, start_local: int, today: int) -> None:
         geom = self._geom
         if start_local // _SEC_PER_DAY == today + 1:
-            text = "Tomorrow"
+            text = TOMORROW_TEXT
         else:
             text = format_header_time(start_local)[1]
         self._gfx.set_pen(GRAY)

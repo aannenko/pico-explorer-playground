@@ -12,7 +12,7 @@ from picographics import PicoGraphics  # type: ignore
 
 import config
 from app_handles import App
-from displays import calendar, countdown, ring, sensors
+from displays import calendar, calendar_boot, countdown, countdown_boot, sensors, sensors_boot
 from displays.manager import DisplayManager
 from displays.palette import (
     BLACK,
@@ -77,6 +77,10 @@ _BOOT_ONLY_MODULES = (
     "hardware.explorer",
     "hardware",
     "displays.shared._icons_data",
+    "displays.countdown_boot",
+    "displays.sensors_boot",
+    "displays.calendar_boot",
+    "displays.shared.header_boot",
 )
 
 
@@ -118,7 +122,7 @@ def release_boot_modules() -> None:
             delattr(sys.modules[name[:dot]], name[dot + 1:])
 
 
-def _build_countdown_display(geometry: ring.Geometry, tick_scheduler: TickScheduler) -> countdown.Display:
+def _build_countdown_display(geometry: countdown.Geometry, tick_scheduler: TickScheduler) -> countdown.Display:
     buzzer = ExplorerBuzzer()
     timer = CountdownTimer(
         on_done=buzzer.play_alert,
@@ -126,9 +130,9 @@ def _build_countdown_display(geometry: ring.Geometry, tick_scheduler: TickSchedu
         tick_scheduler=tick_scheduler,
     )
     return countdown.Display(
-        renderer=ring.Renderer(
+        renderer=countdown.Renderer(
             geometry=geometry,
-            colors=ring.Colors(
+            colors=countdown.Colors(
                 background=BLACK,
                 ring=ORANGE,
                 primary_text=WHITE,
@@ -146,7 +150,7 @@ def _build_sensors_display(
     bme690_reader: PimoroniBME690,
     time_service: TimeService,
 ) -> sensors.Display:
-    geometry = sensors.Geometry(
+    geometry, quadrant_layouts = sensors_boot.build_layout(
         pico_graphics=pico_graphics,
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
@@ -162,6 +166,7 @@ def _build_sensors_display(
     tick_scheduler.register(history.tick)
     return sensors.Display(
         geometry=geometry,
+        quadrant_layouts=quadrant_layouts,
         get_local_time=time_service.now,
         history=history,
         band_edges=tuple(getattr(config, name) for name in _SENSOR_BANDS_KEYS),
@@ -181,7 +186,7 @@ def _calendar_stream_types() -> tuple[tuple[int, int], ...]:
 
 def _build_calendar_geometry(pico_graphics: PicoGraphics, ui_scale: int) -> calendar.Geometry:
     types = _calendar_stream_types()
-    return calendar.Geometry(
+    return calendar_boot.build_geometry(
         pico_graphics=pico_graphics,
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
@@ -253,13 +258,13 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
     # Fail fast, before the network boot.
     _validate_sensor_bands_or_halt(status_display)
     calendar_geometry = _build_calendar_geometry(pico_graphics, ui_scale)
-    ring_geometry = ring.Geometry(
+    countdown_geometry = countdown_boot.build_geometry(
         pico_graphics=pico_graphics,
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
         center_texts=countdown.LABELS,
-        side_texts=countdown.SIDE_TEXTS,
+        side_texts=countdown_boot.SIDE_TEXTS,
     )
 
     tick_scheduler = TickScheduler()
@@ -315,7 +320,7 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
         tick_scheduler=tick_scheduler,
     )
 
-    countdown_display = _build_countdown_display(ring_geometry, tick_scheduler)
+    countdown_display = _build_countdown_display(countdown_geometry, tick_scheduler)
     # Warnings tie in this order: precipitation, UV, AQI, then each pollen species as configured.
     calendar_display = _build_calendar_display(
         calendar_geometry, time_service, openmeteo_service.build_streams(), openmeteo_service.refresh_failed
