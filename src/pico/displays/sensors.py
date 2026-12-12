@@ -1,16 +1,15 @@
 import math
-import time
 from array import array
 
 import micropython
 from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
-from displays.base import Display as _Display
+from displays.base import ALIGN_LEFT, ALIGN_RIGHT, Display as _Display, TextCell
+from displays.shared.clock_badge import ClockBadge
 from displays.shared.palette import (
     BLACK,
     DARK_GRAY,
-    GRAY,
     GREEN,
     GREEN_SHADE,
     ORANGE,
@@ -19,10 +18,8 @@ from displays.shared.palette import (
     PINK_SHADE,
     SKY,
     SKY_SHADE,
-    WHITE,
 )
 from displays.shared import _icons_data, icons_p4
-from displays.shared.header import MONTH_NAMES, WEEKDAY_NAMES
 from services.sample_history import MAX_SAMPLE, MISSING, SampleHistory
 
 
@@ -35,16 +32,9 @@ _SAMPLES_PER_DIGIT = const(5)
 # How finely the history stores gas: 3500 steps per natural log, so 16 bits reach past 9999, the largest value shown.
 _LOG_UNITS = const(3500)
 
-# _TextCell alignments: how many halves of the spare width go left of the text.
-_ALIGN_LEFT = const(0)
-_ALIGN_CENTER = const(1)
-_ALIGN_RIGHT = const(2)
-
 RANGE_SEPARATOR = ".."
 _PLACEHOLDER_TEXT = "--"
 WARMING_TEXT = "warming..."
-# Weekday, time and date, top to bottom.
-_BADGE_PENS = (GRAY, WHITE, GRAY)
 
 # Per metric in ``PimoroniBME690.read()`` order, which also places the quadrants left to right, then top to
 # bottom: (unit, band icons from low to high, decimals, field pen, graph fill pen, minimum graph span, log scale).
@@ -210,21 +200,8 @@ def encode_reading(reading: tuple[float, float, float, float, str]) -> tuple[int
     return tuple(_encode(reading[i], METRICS[i][2], METRICS[i][-1]) for i in range(len(METRICS)))
 
 
-def _format_badge(local_epoch: int) -> tuple[str, str, str]:
-    """Return the badge's weekday, time and date for ``local_epoch``, e.g. ``("Mon", "13:08", "2 Nov")``."""
-    fields = time.gmtime(local_epoch)
-    month, mday, hour, minute = fields[1:5]
-    weekday_start = 3 * fields[6]
-    month_start = 3 * (month - 1)
-    return (
-        WEEKDAY_NAMES[weekday_start:weekday_start + 3],
-        f"{hour:02}:{minute:02}",
-        str(mday) + " " + MONTH_NAMES[month_start:month_start + 3],
-    )
-
-
 class Geometry:
-    """Pixel layout shared by the Sensors view's quadrants and badge, and the shape of their history, as
+    """Pixel layout shared by the Sensors view's quadrants, and the shape of their history, as
     ``sensors_boot.build_layout`` builds it.
 
     Each graph column shows one history sample in ``column_width`` px, under a graph line ``line_thickness`` px thick.
@@ -242,14 +219,6 @@ class Geometry:
     graph_height: int
     graph_columns: int
     ticks_per_commit: int
-    x_center: int
-    y_center: int
-    badge_r: int
-    badge_ring_width: int
-    badge_border_width: int
-    # The weekday's, time's and date's text cells, as (x, y, width, height), and their text scales.
-    badge_rects: tuple[tuple[int, int, int, int], tuple[int, int, int, int], tuple[int, int, int, int]]
-    badge_scales: tuple[int, int, int]
 
 
 class QuadrantLayout:
@@ -271,50 +240,6 @@ class QuadrantLayout:
     unit_x: int
     unit_y: int
     graph_y: int
-
-
-class _TextCell:
-    """A text slot that erases its rectangle to ``background`` and redraws only when its text changes.
-
-    ``rect`` is ``(x, y, width, height)``.  Only the text is remembered, so a new pen alone doesn't redraw.
-    Text wider than the rectangle overdraws its neighbours: ``PicoGraphics.text()`` doesn't clip.
-    """
-
-    def __init__(
-        self,
-        gfx: PicoGraphics,
-        rect: tuple[int, int, int, int],
-        scale: int,
-        align: int,
-        background: int,
-    ) -> None:
-        self._gfx = gfx
-        self._x, self._y, self._width, self._height = rect
-        self._scale = scale
-        self._align = align
-        self._background = background
-        self._text: str | None = None
-
-    def forget(self) -> None:
-        """Make the next ``write`` draw; call after the screen is cleared."""
-        self._text = None
-
-    def write(self, text: str, pen: int) -> bool:
-        """Show ``text`` in ``pen`` unless it is already shown; return whether anything was drawn."""
-        if text == self._text:
-            return False
-        self._text = text
-        gfx = self._gfx
-        gfx.set_pen(self._background)
-        gfx.rectangle(self._x, self._y, self._width, self._height)
-        if text:
-            x = self._x
-            if self._align != _ALIGN_LEFT:
-                spare = self._width - gfx.measure_text(text, scale=self._scale)
-                x += spare * self._align // 2
-            gfx.set_pen(pen)
-            gfx.text(text, x, self._y, scale=self._scale)
-        return True
 
 
 class _Quadrant:
@@ -362,9 +287,9 @@ class _Quadrant:
         self._unit_y = layout.unit_y
         self._graph_y = layout.graph_y
 
-        align = _ALIGN_RIGHT if layout.align_right else _ALIGN_LEFT
-        self._value_cell = _TextCell(self._gfx, layout.value_rect, geom.value_text_scale, align, self._field)
-        self._range_cell = _TextCell(self._gfx, layout.range_rect, geom.label_text_scale, align, self._field)
+        align = ALIGN_RIGHT if layout.align_right else ALIGN_LEFT
+        self._value_cell = TextCell(self._gfx, layout.value_rect, geom.value_text_scale, align, self._field)
+        self._range_cell = TextCell(self._gfx, layout.range_rect, geom.label_text_scale, align, self._field)
         self._icon: int | None = None
         self._valid: bool | None = None
         self._range_lo: float | None = None
@@ -534,60 +459,45 @@ class Display(_Display):
     date and time badge.
 
     ``geometry`` and ``quadrant_layouts`` are as ``sensors_boot.build_layout`` returns them; the view keeps none of
-    the layouts.  ``history`` must encode its readings with ``encode_reading``.  ``band_edges`` holds each metric's
-    three ascending band edges, in reading order.  Raises ``ValueError`` if ``history`` holds fewer than
-    ``geometry.graph_columns`` samples per metric.
+    the layouts.  ``clock_badge`` must be built on the badge geometry the layout was given, in the view's font.
+    ``history`` must encode its readings with ``encode_reading``.  ``band_edges`` holds each metric's three ascending
+    band edges, in reading order.  Raises ``ValueError`` if ``history`` holds fewer than ``geometry.graph_columns``
+    samples per metric.
     """
 
     def __init__(
         self,
         geometry: Geometry,
         quadrant_layouts: tuple[QuadrantLayout, ...],
-        get_local_time,  # () -> int
+        clock_badge: ClockBadge,
         history: SampleHistory,
         band_edges: tuple[tuple[float, float, float], ...],
     ) -> None:
-        gfx = geometry.pico_graphics
         self._geom = geometry
-        self._gfx = gfx
-        self._get_local_time = get_local_time
+        self._gfx = geometry.pico_graphics
+        self._clock_badge = clock_badge
         self._history = history
         self._quadrants = tuple(
             _Quadrant(geometry, quadrant_layouts[i], i, band_edges[i], history.samples[i]) for i in range(len(METRICS))
         )
-        self._badge_cells = tuple(
-            _TextCell(gfx, geometry.badge_rects[i], geometry.badge_scales[i], _ALIGN_CENTER, BLACK)
-            for i in range(len(_BADGE_PENS))
-        )
         self._active = False
         self._last_reading: tuple[float, float, float, float, str] | None = None
         self._commit_count = -1
-        self._next_clock_check_ms = 0
 
     def initialize(self) -> None:
         if self._active:
             return
         self._active = True
         gfx = self._gfx
-        geom = self._geom
-        gfx.set_font(geom.font)
+        gfx.set_font(self._geom.font)
         gfx.set_pen(BLACK)
         gfx.clear()
         for quadrant in self._quadrants:
             quadrant.draw_static()
-        r = geom.badge_r
-        gfx.set_pen(BLACK)
-        gfx.circle(geom.x_center, geom.y_center, r)
-        r -= geom.badge_border_width
-        gfx.set_pen(DARK_GRAY)
-        gfx.circle(geom.x_center, geom.y_center, r)
-        gfx.set_pen(BLACK)
-        gfx.circle(geom.x_center, geom.y_center, r - geom.badge_ring_width)
-        for cell in self._badge_cells:
-            cell.forget()
+        # Before the badge, whose clock read can raise: a later render then still redraws every quadrant.
         self._last_reading = None
         self._commit_count = -1
-        self._next_clock_check_ms = time.ticks_ms()
+        self._clock_badge.draw()
         self._draw_changes()
         gfx.update()
 
@@ -600,7 +510,7 @@ class Display(_Display):
 
     def _draw_changes(self) -> bool:
         """Draw what changed since the last call; return whether anything was drawn."""
-        drew = self._write_clock()
+        drew = self._clock_badge.write_clock()
         reading = self._history.get_live_reading()
         commit_count = self._history.commit_count
         history_changed = commit_count != self._commit_count
@@ -611,21 +521,4 @@ class Display(_Display):
             for i in range(len(quadrants)):
                 if quadrants[i].show(reading[i], history_changed):
                     drew = True
-        return drew
-
-    def _write_clock(self) -> bool:
-        # The wall-clock read allocates, so do it only once a minute boundary is due.
-        now_ms = time.ticks_ms()
-        if time.ticks_diff(now_ms, self._next_clock_check_ms) < 0:
-            return False
-        now = self._get_local_time()
-        # No slack: an early read just recomputes a ~1 s deadline, while slack
-        # can delay catching the minute rollover by a render.
-        self._next_clock_check_ms = time.ticks_add(now_ms, (60 - now % 60) * 1000)
-        texts = _format_badge(now)
-        drew = False
-        cells = self._badge_cells
-        for i in range(len(cells)):
-            if cells[i].write(texts[i], _BADGE_PENS[i]):
-                drew = True
         return drew

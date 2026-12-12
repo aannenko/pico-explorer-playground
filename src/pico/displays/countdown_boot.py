@@ -7,15 +7,17 @@ from array import array
 from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
-from displays.countdown import RING_SEGMENTS, Geometry
-from displays.shared.typography import LARGE_TEXT_SCALE
+from displays.countdown import DONE_TEXT, LABELS, PAUSED_TEXT, RING_SEGMENTS, Geometry
+from displays.shared import clock_badge
+from displays.shared.typography import DESCENDER_ROWS, LARGE_TEXT_SCALE, MARGIN_PX
 
-_RING_THICKNESS_DIVISOR = const(30)
-_RING_OUTER_MARGIN_PX = const(2)
-
-# Width budgets of the lines above and below the centre for bitmap8: '0' is a widest digit and every preset has two
-# printed hour digits.
-SIDE_TEXTS = ("-00:00:00", "Paused", "Done!")
+_RING_PX = const(24)
+# How far the clearing polygons reach past the ring's outer edge, in panel pixels at any scale: circle() fills up to
+# half a pixel past its radius, and a polygon's edges are chords.
+_RING_OVERDRAW_PX = const(2)
+# '0' is a widest digit in bitmap8, and every preset prints two hour digits.
+_WIDEST_ELAPSED_TEXT = "00:00:00"
+_WIDEST_REMAINING_TEXT = "-00:00:00"
 
 
 def build_geometry(
@@ -23,52 +25,56 @@ def build_geometry(
     font: str,
     font_height: int,
     ui_scale: int,
-    center_texts: tuple[str, ...],
-    side_texts: tuple[str, ...],
+    badge: clock_badge.Geometry,
 ) -> Geometry:
-    """Return the ring and the three large-text boxes inside it.
+    """Return the ring around ``badge``, its inner edge on the badge's, and the corner text cells, ``MARGIN_PX`` in
+    from the panel's edges.
 
-    Raises ``RuntimeError`` unless each box fits its supplied single-line texts.
+    Raises ``RuntimeError`` unless the ring lies inside the panel, and the cells inside it, apart and at least
+    ``MARGIN_PX`` clear of the ring, and every vertex coordinate fits 16 bits.
     """
     geom = Geometry()
     geom.pico_graphics = pico_graphics
-
-    width, height = pico_graphics.get_bounds()
-    geom.width = width
-    geom.x_center = width // 2 + width % 2
-    geom.y_center = height // 2 + height % 2
-
-    ring_thickness = min(width, height) // _RING_THICKNESS_DIVISOR
-    geom.outer_circle_r = min(geom.x_center, geom.y_center) - _RING_OUTER_MARGIN_PX * ui_scale
-    geom.inner_circle_r = geom.outer_circle_r - ring_thickness
-    outer_poly_r = geom.outer_circle_r + 2
-    inner_poly_r = geom.inner_circle_r - 1
-
     geom.font = font
+    width, height = pico_graphics.get_bounds()
+    x_center = badge.x_center
+    y_center = badge.y_center
+    geom.x_center = x_center
+    geom.y_center = y_center
+    inner_r = badge.radius
+    geom.outer_r = inner_r + _RING_PX * ui_scale
+    outer_poly_r = geom.outer_r + _RING_OVERDRAW_PX
+    # Whole on the panel, which also keeps every vertex positive: MicroPython's arrays silently wrap a negative one.
+    if min(x_center, y_center) < outer_poly_r or x_center + outer_poly_r >= width or y_center + outer_poly_r >= height:
+        raise RuntimeError("countdown geometry: ring larger than the panel (font/scale too large)")
+
     text_scale = LARGE_TEXT_SCALE * ui_scale
     geom.text_scale = text_scale
-    geom.text_height = font_height * text_scale
-    line_spacing = geom.text_height // 2
-    side_offset = geom.text_height // 2 + 2 * geom.text_height
-    if geom.inner_circle_r <= side_offset or ring_thickness < 1:
-        raise RuntimeError("ring geometry: no room for three lines")
-    geom.max_text_center_width = int(math.sqrt(geom.inner_circle_r**2 - (geom.text_height // 2) ** 2)) * 2
-    geom.max_text_above_center_width = int(math.sqrt(geom.inner_circle_r**2 - side_offset**2)) * 2
+    margin = MARGIN_PX * ui_scale
     pico_graphics.set_font(font)
-    for texts, box_width in (
-        (center_texts, geom.max_text_center_width), (side_texts, geom.max_text_above_center_width)
-    ):
-        if any(pico_graphics.measure_text(text, scale=text_scale) > box_width for text in texts):
-            raise RuntimeError("ring geometry: text wider than its erase box")
-    geom.text_center_rect_x = (width - geom.max_text_center_width) // 2
-    geom.text_center_y = (height - geom.text_height) // 2
-    geom.text_above_center_rect_x = (width - geom.max_text_above_center_width) // 2
-    geom.text_above_center_y = geom.text_center_y - geom.text_height - line_spacing
-    geom.text_below_center_y = geom.text_center_y + geom.text_height + line_spacing
+    label_width = max(pico_graphics.measure_text(label, scale=text_scale) for label in LABELS)
+    status_width = max(pico_graphics.measure_text(text, scale=text_scale) for text in (PAUSED_TEXT, DONE_TEXT))
+    elapsed_width = pico_graphics.measure_text(_WIDEST_ELAPSED_TEXT, scale=text_scale)
+    remaining_width = pico_graphics.measure_text(_WIDEST_REMAINING_TEXT, scale=text_scale)
+    # The margins are measured to ink, but each cell erases its whole font cell: another font may ink its last row.
+    cell_height = font_height * text_scale
+    bottom_y = height - margin - (font_height - DESCENDER_ROWS) * text_scale
+    geom.label_rect = (margin, margin, label_width, cell_height)
+    geom.status_rect = (width - margin - status_width, margin, status_width, cell_height)
+    geom.elapsed_rect = (margin, bottom_y, elapsed_width, cell_height)
+    geom.remaining_rect = (width - margin - remaining_width, bottom_y, remaining_width, cell_height)
+    _check_cells(
+        (geom.label_rect, geom.status_rect, geom.elapsed_rect, geom.remaining_rect),
+        width,
+        height,
+        x_center,
+        y_center,
+        outer_poly_r + margin,
+    )
 
-    coordinate_bound = max(geom.x_center, geom.y_center) + outer_poly_r
+    coordinate_bound = max(x_center, y_center) + outer_poly_r
     if coordinate_bound > 65535:
-        raise RuntimeError("ring geometry: vertices exceed 16-bit coordinates")
+        raise RuntimeError("countdown geometry: vertices exceed 16-bit coordinates")
     if coordinate_bound <= 255:
         typecode = "B"
         coordinate_bytes = 1
@@ -80,18 +86,39 @@ def build_geometry(
     geom.y_outer_vertices = array(typecode, zeros)
     geom.x_inner_vertices = array(typecode, zeros)
     geom.y_inner_vertices = array(typecode, zeros)
-
-    x_center = geom.x_center
-    y_center = geom.y_center
     # Not a const: the device compiler rejects a const built from an imported name.
     segment_angle_deg = 360 // RING_SEGMENTS
     for i in range(RING_SEGMENTS):
         angle = math.radians(segment_angle_deg * i - 90)
         cos = math.cos(angle)
         sin = math.sin(angle)
-
-        geom.x_outer_vertices[i] = int(x_center + outer_poly_r * cos)
-        geom.y_outer_vertices[i] = int(y_center + outer_poly_r * sin)
-        geom.x_inner_vertices[i] = int(x_center + inner_poly_r * cos)
-        geom.y_inner_vertices[i] = int(y_center + inner_poly_r * sin)
+        # Rounded, with the inner vertices on the badge's edge: truncating them leaves ring pixels behind and can eat
+        # into the badge's ring, as pulling the inner ones a pixel in does.
+        geom.x_outer_vertices[i] = round(x_center + outer_poly_r * cos)
+        geom.y_outer_vertices[i] = round(y_center + outer_poly_r * sin)
+        geom.x_inner_vertices[i] = round(x_center + inner_r * cos)
+        geom.y_inner_vertices[i] = round(y_center + inner_r * sin)
     return geom
+
+
+def _check_cells(
+    rects: tuple[tuple[int, int, int, int], ...],
+    width: int,
+    height: int,
+    x_center: int,
+    y_center: int,
+    clear_r: int,
+) -> None:
+    """Raise ``RuntimeError`` unless ``rects``, as ``(x, y, width, height)``, lie inside the panel, apart and at least
+    ``clear_r`` from the centre."""
+    for i in range(len(rects)):
+        x, y, w, h = rects[i]
+        dx = max(x - x_center, x_center - (x + w - 1), 0)
+        dy = max(y - y_center, y_center - (y + h - 1), 0)
+        fits = 0 <= x and x + w <= width and 0 <= y and y + h <= height and dx * dx + dy * dy >= clear_r * clear_r
+        for j in range(i):
+            other_x, other_y, other_w, other_h = rects[j]
+            if x < other_x + other_w and other_x < x + w and y < other_y + other_h and other_y < y + h:
+                fits = False
+        if not fits:
+            raise RuntimeError("countdown geometry: corner texts overlap the ring or each other (font/scale too large)")

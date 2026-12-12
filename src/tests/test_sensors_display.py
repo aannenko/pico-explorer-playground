@@ -6,6 +6,8 @@ import pytest
 
 import displays.sensors as sensors
 import displays.sensors_boot as sensors_boot
+from displays.shared import clock_badge_boot
+from displays.shared.clock_badge import ClockBadge
 from displays.shared.palette import (
     BLACK,
     DARK_GRAY,
@@ -54,9 +56,12 @@ class _Clock:
     def __init__(self, now: int) -> None:
         self.now_sec = now
         self.reads = 0
+        self.failures: list[Exception] = []
 
     def now(self) -> int:
         self.reads += 1
+        if self.failures:
+            raise self.failures.pop()
         return self.now_sec
 
 
@@ -93,6 +98,13 @@ def _history(
     return history
 
 
+def _layout(
+    gfx: FakePicoGraphics, scale: int = 1
+) -> tuple[sensors.Geometry, tuple[sensors.QuadrantLayout, ...]]:
+    badge_geom = clock_badge_boot.build_geometry(gfx, "bitmap8", 8, scale)
+    return sensors_boot.build_layout(gfx, "bitmap8", 8, scale, 500, badge_geom)
+
+
 class _Rig:
     """A Sensors view of a history committed from the per-metric samples, whose live reading is ``reading``."""
 
@@ -108,12 +120,15 @@ class _Rig:
         scale: int = 1,
     ) -> None:
         self.gfx = FakePicoGraphics(*size)
-        self.geom, quadrant_layouts = sensors_boot.build_layout(self.gfx, "bitmap8", 8, scale, 500)
+        self.badge_geom = clock_badge_boot.build_geometry(self.gfx, "bitmap8", 8, scale)
+        self.geom, quadrant_layouts = sensors_boot.build_layout(self.gfx, "bitmap8", 8, scale, 500, self.badge_geom)
         self.reader = _Reader(reading)
         self.history = _history(self.reader, temp, press, hum, gas, capacity=self.geom.graph_columns)
         self.reader.reading = reading
         self.clock = _Clock(now)
-        self.display = sensors.Display(self.geom, quadrant_layouts, self.clock.now, self.history, _BANDS)
+        self.display = sensors.Display(
+            self.geom, quadrant_layouts, ClockBadge(self.badge_geom, self.clock.now), self.history, _BANDS
+        )
         self.gfx.calls.clear()
 
     def entered(self) -> _Rig:
@@ -236,20 +251,12 @@ def test_the_largest_gas_sample_stands_for_more_than_any_value_shown() -> None:
     assert sensors._decode(32767, 1, True) >= 9999.5
 
 
-def test_format_badge() -> None:
-    assert sensors._format_badge(_MONDAY_1308) == ("Mon", "13:08", "2 Nov")
-    assert sensors._format_badge(utc_epoch(2027, 3, 28, 0, 5, 59)) == ("Sun", "00:05", "28 Mar")
-    assert sensors._format_badge(utc_epoch(2027, 5, 30, 23, 59, 0)) == ("Sun", "23:59", "30 May")
-
-
 # Layout
 
 
 def test_geometry_matches_the_approved_design() -> None:
-    geom, layouts = sensors_boot.build_layout(FakePicoGraphics(), "bitmap8", 8, 1, 500)
+    geom, layouts = _layout(FakePicoGraphics())
     assert geom.graph_height == 23
-    assert geom.badge_rects == ((105, 87, 30, 14), (89, 109, 63, 21), (91, 138, 58, 16))
-    assert geom.badge_r == 54
     placements = [
         ((layout.x, layout.y, layout.width, layout.height), layout.align_right, layout.value_rect, layout.range_rect,
          (layout.icon_x, layout.icon_y, layout.icon_width, layout.icon_height), (layout.unit_x, layout.unit_y),
@@ -263,7 +270,7 @@ def test_geometry_matches_the_approved_design() -> None:
 
 
 def test_layout_sets_exactly_the_declared_fields() -> None:
-    geom, layouts = sensors_boot.build_layout(FakePicoGraphics(), "bitmap8", 8, 1, 500)
+    geom, layouts = _layout(FakePicoGraphics())
     assert vars(geom).keys() == sensors.Geometry.__annotations__.keys()
     assert [vars(layout).keys() for layout in layouts] == [sensors.QuadrantLayout.__annotations__.keys()] * 4
 
@@ -281,7 +288,7 @@ def test_scaled_quadrants_badge_icons_and_partial_value_erase(blits) -> None:
     fields = [(x, y, w, h, pen) for x, y, w, h, pen in _rects(rig.gfx) if (w, h) == (237, 237)]
     assert fields == [(0, 0, 237, 237, ORANGE), (243, 0, 237, 237, PINK),
                       (0, 243, 237, 237, SKY), (243, 243, 237, 237, GREEN)]
-    assert rig.geom.badge_rects == ((210, 173, 60, 28), (177, 217, 126, 42), (182, 275, 116, 32))
+    assert rig.badge_geom.cell_rects == ((210, 173, 60, 28), (177, 217, 126, 42), (182, 275, 116, 32))
     circles = [(args, pen) for op, args, pen in _draws(rig.gfx) if op == "circle"]
     # The minimal integer circle, inclusive raster margin, and 10px padding give 99, not 2*50.
     assert circles == [((240, 240, 107), BLACK), ((240, 240, 103), DARK_GRAY), ((240, 240, 99), BLACK)]
@@ -352,7 +359,7 @@ def test_extreme_graph_axis_fits_native_signed_products_without_losing_pixel_res
 
 def test_scaled_graph_requires_a_whole_column_and_trace_height() -> None:
     def geometry(width, height):
-        return sensors_boot.build_layout(FakePicoGraphics(width, height), "bitmap8", 8, 2, 500)[0]
+        return _layout(FakePicoGraphics(width, height), 2)[0]
 
     assert geometry(480, 390).graph_height == 2
     for width, height in ((480, 389), (8, 480)):
@@ -411,20 +418,6 @@ def test_history_holds_the_widest_graph_and_the_narrowest_spans_24_hours() -> No
     assert 118 * geom.ticks_per_commit * 500 >= 24 * 3600 * 1000 > 118 * (geom.ticks_per_commit - 1) * 500
 
 
-def test_badge_clear_rects_stay_inside_the_ring_with_five_pixels_to_spare() -> None:
-    geom = _Rig().geom
-    inner_r = geom.badge_r - 4
-
-    def margin_pixels(rect: tuple[int, int, int, int]) -> set[tuple[int, int]]:
-        x, y, w, h = rect
-        return {(px, py) for px in range(x - 1, x + w + 1) for py in range(y - 1, y + h + 1)}
-
-    inside = circle_pixels(120, 120, inner_r - 5)
-    assert all(margin_pixels(rect) <= inside for rect in geom.badge_rects)
-    smaller = circle_pixels(120, 120, inner_r - 6)
-    assert not all(margin_pixels(rect) <= smaller for rect in geom.badge_rects)
-
-
 def test_circle_fills_exactly_the_pixels_whose_squared_distance_is_under_r_times_r_plus_one() -> None:
     for r in range(1, 120):
         pixels = circle_pixels(0, 0, r)
@@ -438,7 +431,7 @@ def test_a_value_that_reaches_the_badge_is_refused() -> None:
             return super().measure_text(text, 4 if text == sensors_boot._WIDEST_VALUE_TEXT else scale)
 
     with pytest.raises(RuntimeError, match="overlap or leave"):
-        sensors_boot.build_layout(_WideValuePanel(), "bitmap8", 8, 1, 500)
+        _layout(_WideValuePanel())
 
 
 def test_short_panel_leaves_no_room_for_a_graph() -> None:
@@ -447,20 +440,20 @@ def test_short_panel_leaves_no_room_for_a_graph() -> None:
             return (240, 160)
 
     with pytest.raises(RuntimeError, match="no room for graph"):
-        sensors_boot.build_layout(_ShortPanel(), "bitmap8", 8, 1, 500)
+        _layout(_ShortPanel())
 
 
 def test_check_layout_refuses_overlap_leaving_the_quadrant_or_the_badge() -> None:
-    geom = _Rig().geom
+    badge_geom = _Rig().badge_geom
     quadrant = (0, 0, 119, 119)
-    sensors_boot._check_layout(((4, 4, 10, 10), (14, 4, 10, 10)), quadrant, geom)
+    sensors_boot._check_layout(((4, 4, 10, 10), (14, 4, 10, 10)), quadrant, badge_geom)
     for rects in (
         ((4, 4, 10, 10), (13, 4, 10, 10)),
         ((112, 4, 10, 10),),
         ((90, 90, 10, 10),),
     ):
         with pytest.raises(RuntimeError, match="overlap or leave"):
-            sensors_boot._check_layout(rects, quadrant, geom)
+            sensors_boot._check_layout(rects, quadrant, badge_geom)
 
 
 # First frame
@@ -788,40 +781,11 @@ def test_a_full_history_fed_by_the_reader_backfills_its_newest_gas_sample() -> N
 
 def test_a_history_shorter_than_a_graph_is_refused() -> None:
     gfx = FakePicoGraphics()
-    geom, quadrant_layouts = sensors_boot.build_layout(gfx, "bitmap8", 8, 1, 500)
+    badge_geom = clock_badge_boot.build_geometry(gfx, "bitmap8", 8, 1)
+    geom, quadrant_layouts = sensors_boot.build_layout(gfx, "bitmap8", 8, 1, 500, badge_geom)
     history = SampleHistory(_Reader(_READING).read, sensors.encode_reading, capacity=118, ticks_per_commit=1)
     with pytest.raises(ValueError, match="fewer samples than a graph has columns"):
-        sensors.Display(geom, quadrant_layouts, lambda: 0, history, _BANDS)
-
-
-# Badge
-
-
-def test_badge_reads_the_clock_only_once_a_minute_boundary_passes(fake_ticks) -> None:
-    fake_ticks[0] = 0
-    rig = _Rig(now=_MONDAY_1308 + 30).entered()
-    assert rig.clock.reads == 1
-
-    fake_ticks[0] = 29_000
-    rig.clock.now_sec = _MONDAY_1308 + 59
-    rig.display.render()
-    assert rig.clock.reads == 1
-
-    fake_ticks[0] = 30_000
-    rig.clock.now_sec = _MONDAY_1308 + 60
-    rig.display.render()
-    assert rig.clock.reads == 2
-    assert _texts(rig.gfx) == [("13:09", 90, 109, 3, WHITE)]
-
-
-def test_badge_turns_the_date_at_midnight(fake_ticks) -> None:
-    fake_ticks[0] = 0
-    rig = _Rig(now=utc_epoch(2026, 11, 1, 23, 59, 0)).entered()
-
-    fake_ticks[0] = 60_000
-    rig.clock.now_sec = utc_epoch(2026, 11, 2, 0, 0, 0)
-    rig.display.render()
-    assert [text for text, *_rest in _texts(rig.gfx)] == ["Mon", "00:00", "2 Nov"]
+        sensors.Display(geom, quadrant_layouts, ClockBadge(badge_geom, lambda: 0), history, _BANDS)
 
 
 # Redraw containment
@@ -868,7 +832,7 @@ def test_redraws_after_the_first_frame_never_touch_the_badge_outside_its_cells(f
     rig = _Rig().entered()
     _churn(rig, fake_ticks)
 
-    badge = circle_pixels(120, 120, rig.geom.badge_r)
+    badge = circle_pixels(120, 120, rig.badge_geom.radius)
     for name, args, _pen in _draws(rig.gfx):
         if name == "rectangle":
             box = args
@@ -876,13 +840,27 @@ def test_redraws_after_the_first_frame_never_touch_the_badge_outside_its_cells(f
             box = _text_box(*args)
         else:
             continue
-        if any(_inside(box, cell) for cell in rig.geom.badge_rects):
+        if any(_inside(box, cell) for cell in rig.badge_geom.cell_rects):
             continue
         x, y, w, h = box
         assert not any((px, py) in badge for px in range(x, x + w) for py in range(y, y + h)), (name, args)
 
 
 # Lifecycle
+
+
+def test_a_reentry_cut_short_by_the_badge_clock_still_redraws_every_quadrant() -> None:
+    rig = _Rig()
+    rig.display.initialize()
+    rig.display.deinitialize()
+    rig.clock.failures.append(MemoryError())
+    with pytest.raises(MemoryError):
+        rig.display.initialize()
+    rig.gfx.calls.clear()
+
+    rig.display.render()
+
+    assert {"20.1", "1013", "47.0", "312", "13:08"} <= {text for text, *_rest in _texts(rig.gfx)}
 
 
 def test_initialize_is_idempotent_and_reentry_repaints_everything() -> None:

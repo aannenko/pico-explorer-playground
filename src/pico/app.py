@@ -17,7 +17,6 @@ from displays.manager import DisplayManager
 from displays.shared.palette import (
     BLACK,
     GRAY,
-    ORANGE,
     STREAM_BLUE,
     STREAM_GRAY,
     STREAM_GREEN,
@@ -25,7 +24,7 @@ from displays.shared.palette import (
     STREAM_SKY,
     WHITE,
 )
-from displays.shared import _icons_data, icons_p4
+from displays.shared import _icons_data, clock_badge, clock_badge_boot, icons_p4
 from displays.status import StatusDisplay
 from hardware.explorer import (
     BUTTON_A_PIN,
@@ -80,6 +79,7 @@ _BOOT_ONLY_MODULES = (
     "displays.countdown_boot",
     "displays.sensors_boot",
     "displays.calendar_boot",
+    "displays.shared.clock_badge_boot",
     "displays.shared.header_boot",
 )
 
@@ -122,29 +122,20 @@ def release_boot_modules() -> None:
             delattr(sys.modules[name[:dot]], name[dot + 1:])
 
 
-def _build_countdown_display(geometry: countdown.Geometry, tick_scheduler: TickScheduler) -> countdown.Display:
+def _build_countdown_display(
+    geometry: countdown.Geometry, badge: clock_badge.ClockBadge, tick_scheduler: TickScheduler
+) -> countdown.Display:
     buzzer = ExplorerBuzzer()
     timer = CountdownTimer(
         on_done=buzzer.play_alert,
         on_configure=buzzer.stop_alert,
         tick_scheduler=tick_scheduler,
     )
-    return countdown.Display(
-        renderer=countdown.Renderer(
-            geometry=geometry,
-            colors=countdown.Colors(
-                background=BLACK,
-                ring=ORANGE,
-                primary_text=WHITE,
-                secondary_text=GRAY,
-            ),
-        ),
-        countdown_timer=timer,
-    )
+    return countdown.Display(geometry=geometry, clock_badge=badge, countdown_timer=timer)
 
 
 def _build_sensors_layout(
-    pico_graphics: PicoGraphics, ui_scale: int, tick_period_ms: int
+    pico_graphics: PicoGraphics, ui_scale: int, tick_period_ms: int, badge_geometry: clock_badge.Geometry
 ) -> tuple[sensors.Geometry, tuple[sensors.QuadrantLayout, ...]]:
     return sensors_boot.build_layout(
         pico_graphics=pico_graphics,
@@ -152,15 +143,16 @@ def _build_sensors_layout(
         font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
         tick_period_ms=tick_period_ms,
+        badge=badge_geometry,
     )
 
 
 def _build_sensors_display(
     geometry: sensors.Geometry,
     quadrant_layouts: tuple[sensors.QuadrantLayout, ...],
+    badge: clock_badge.ClockBadge,
     tick_scheduler: TickScheduler,
     bme690_reader: PimoroniBME690,
-    time_service: TimeService,
 ) -> sensors.Display:
     history = SampleHistory(
         bme690_reader.read,
@@ -172,7 +164,7 @@ def _build_sensors_display(
     return sensors.Display(
         geometry=geometry,
         quadrant_layouts=quadrant_layouts,
-        get_local_time=time_service.now,
+        clock_badge=badge,
         history=history,
         band_edges=tuple(getattr(config, name) for name in _SENSOR_BANDS_KEYS),
     )
@@ -263,16 +255,23 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
     # Fail fast, before the network boot.
     _validate_sensor_bands_or_halt(status_display)
     calendar_geometry = _build_calendar_geometry(pico_graphics, ui_scale)
+    badge_geometry = clock_badge_boot.build_geometry(
+        pico_graphics=pico_graphics,
+        font=config.FONT,
+        font_height=config.FONT_HEIGHT_PX,
+        ui_scale=ui_scale,
+    )
     countdown_geometry = countdown_boot.build_geometry(
         pico_graphics=pico_graphics,
         font=config.FONT,
         font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
-        center_texts=countdown.LABELS,
-        side_texts=countdown_boot.SIDE_TEXTS,
+        badge=badge_geometry,
     )
     tick_scheduler = TickScheduler()
-    sensors_geometry, quadrant_layouts = _build_sensors_layout(pico_graphics, ui_scale, tick_scheduler.tick_period_ms)
+    sensors_geometry, quadrant_layouts = _build_sensors_layout(
+        pico_graphics, ui_scale, tick_scheduler.tick_period_ms, badge_geometry
+    )
 
     time_service = TimeService(
         tz_offset_hours=config.TIME_ZONE_OFFSET_HOURS,
@@ -280,6 +279,7 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
         dst_end_rule=config.DST_END_RULE,
         dst_offset_hours=config.DST_OFFSET_HOURS,
     )
+    badge = clock_badge.ClockBadge(badge_geometry, time_service.now)
 
     # Capture the first sensor sample before the network boot.
     bme690_reader = PimoroniBME690(
@@ -288,9 +288,7 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
         prsr_offset_hpa=config.BME690_PRSR_OFFSET_HPA,
         read_period_ms=config.BME690_READ_PERIOD_MS,
     )
-    sensors_display = _build_sensors_display(
-        sensors_geometry, quadrant_layouts, tick_scheduler, bme690_reader, time_service
-    )
+    sensors_display = _build_sensors_display(sensors_geometry, quadrant_layouts, badge, tick_scheduler, bme690_reader)
 
     wifi_client = WifiClient()
     network_service = NetworkService(
@@ -328,7 +326,7 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
         tick_scheduler=tick_scheduler,
     )
 
-    countdown_display = _build_countdown_display(countdown_geometry, tick_scheduler)
+    countdown_display = _build_countdown_display(countdown_geometry, badge, tick_scheduler)
     # Warnings tie in this order: precipitation, UV, AQI, then each pollen species as configured.
     calendar_display = _build_calendar_display(
         calendar_geometry, time_service, openmeteo_service.build_streams(), openmeteo_service.refresh_failed
