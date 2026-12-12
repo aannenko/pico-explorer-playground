@@ -76,6 +76,25 @@ def texts_outside_their_erase(calls: list[tuple[str, tuple, dict]]) -> list[str]
     return outside
 
 
+def fail_once(target, name: str, monkeypatch, calls_before: int = 0) -> None:
+    """Make ``target``'s ``name`` raise ``MemoryError`` on its call after the next ``calls_before``, and only then."""
+    original = getattr(target, name)
+    calls = [0]
+
+    def failing(*args, **kwargs):
+        calls[0] += 1
+        if calls[0] == calls_before + 1:
+            raise MemoryError
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, failing)
+
+
+def last_frame(calls: list[tuple[str, tuple, dict]]) -> list[tuple[str, tuple, dict]]:
+    """The calls from the last screen clear on."""
+    return calls[len(calls) - 1 - calls[::-1].index(("clear", (), {})):]
+
+
 def circle_pixels(x_center: int, y_center: int, radius: int) -> set[tuple[int, int]]:
     """The pixels ``PicoGraphics.circle()`` fills, ported from pimoroni-pico's ``pico_graphics.cpp``."""
     pixels: set[tuple[int, int]] = set()

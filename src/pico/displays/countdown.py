@@ -99,7 +99,7 @@ class Display(_Display):
         countdown_timer.configure(LABELS[self._duration_index], DURATIONS_SEC[self._duration_index])
 
         self._active = False
-        self._repaint_due = True
+        self._screen_reset_due = True
         self._segments_cleared = 0
         self._shown_state = INITIAL
         self._shown_elapsed_sec = 0
@@ -109,7 +109,7 @@ class Display(_Display):
         if self._active:
             return
         self._active = True
-        self._repaint_due = True
+        self._screen_reset_due = True
         self.render()
 
     def deinitialize(self) -> None:
@@ -125,7 +125,7 @@ class Display(_Display):
         except Exception:
             # A frame cut short, by a MemoryError say, leaves the panel, the cells' texts and the ring's progress
             # unknown, so the next render starts over.
-            self._repaint_due = True
+            self._screen_reset_due = True
             raise
 
     def on_button_a(self) -> None:
@@ -159,7 +159,7 @@ class Display(_Display):
         elapsed_sec = timer.elapsed_sec
         label = timer.label
         if (
-            not self._repaint_due
+            not self._screen_reset_due
             and state == self._shown_state
             and elapsed_sec == self._shown_elapsed_sec
             and label == self._shown_label
@@ -175,8 +175,8 @@ class Display(_Display):
             target = 0
         cleared = self._segments_cleared
         drew = True
-        if self._repaint_due or target < cleared or (target == RING_SEGMENTS and cleared < RING_SEGMENTS):
-            self._repaint(target)
+        if self._screen_reset_due or target < cleared or (target == RING_SEGMENTS and cleared < RING_SEGMENTS):
+            self._reset_screen(target)
         elif target > cleared:
             self._clear_segments(target)
         else:
@@ -201,7 +201,7 @@ class Display(_Display):
         self._shown_label = label
         return drew
 
-    def _repaint(self, target: int) -> None:
+    def _reset_screen(self, target: int) -> None:
         """Clear the screen, paint the ring with its first ``target`` segments cleared, or no ring at
         ``RING_SEGMENTS``, then the badge, and make the corner cells redraw on their next write."""
         gfx = self._gfx
@@ -221,7 +221,7 @@ class Display(_Display):
         self._status_cell.forget()
         self._elapsed_cell.forget()
         self._remaining_cell.forget()
-        self._repaint_due = False
+        self._screen_reset_due = False
 
     def _clear_segments(self, target: int) -> None:
         """Clear segments, from the first uncleared one, until ``target`` are cleared; ``target`` must be below

@@ -33,6 +33,8 @@ from _fakes import (
     bitmap8_ink_box,
     bitmap8_width,
     circle_pixels,
+    fail_once,
+    last_frame,
     rect_contains,
     texts_outside_their_erase,
 )
@@ -838,18 +840,69 @@ def test_redraws_after_the_first_frame_never_touch_the_badge_outside_its_cells(f
 # Lifecycle
 
 
-def test_a_reentry_cut_short_by_the_badge_clock_still_redraws_every_quadrant() -> None:
-    rig = _Rig()
-    rig.display.initialize()
-    rig.display.deinitialize()
+_CHANGED_READING = (20.2, 1013.0, 47.0, 312.0, "Stable")
+
+
+def _cut_short_reentry_at_a_quadrant(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered().display.deinitialize()
+    fail_once(sensors.icons_p4, "draw_icon", monkeypatch)
+    with pytest.raises(MemoryError):
+        rig.display.initialize()
+    return _Rig()
+
+
+def _cut_short_reentry_at_the_badge_clock(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered().display.deinitialize()
     rig.clock.failures.append(MemoryError())
     with pytest.raises(MemoryError):
         rig.display.initialize()
-    rig.gfx.calls.clear()
+    return _Rig()
+
+
+def _cut_short_value_change(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered()
+    rig.reader.reading = _CHANGED_READING
+    fail_once(sensors, "_format_value", monkeypatch)
+    with pytest.raises(MemoryError):
+        rig.display.render()
+    return _Rig(reading=_CHANGED_READING)
+
+
+def _cut_short_commit(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered()
+    rig.history.commit_count += 1
+    fail_once(sensors, "_graph_axis", monkeypatch)
+    with pytest.raises(MemoryError):
+        rig.display.render()
+    return _Rig()
+
+
+def _cut_short_push(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered()
+    rig.reader.reading = _CHANGED_READING
+    fail_once(rig.gfx, "update", monkeypatch)
+    with pytest.raises(MemoryError):
+        rig.display.render()
+    return _Rig(reading=_CHANGED_READING)
+
+
+@pytest.mark.parametrize(
+    "cut_short",
+    [_cut_short_reentry_at_a_quadrant, _cut_short_reentry_at_the_badge_clock, _cut_short_value_change,
+     _cut_short_commit, _cut_short_push],
+    ids=["reentry-quadrant-icon", "reentry-badge-clock", "value-format", "commit-graph-axis", "value-push"],
+)
+def test_a_frame_cut_short_by_an_exception_is_redrawn_by_the_next_render_as_reentry_draws_it(
+    cut_short, monkeypatch
+) -> None:
+    rig = _Rig()
+    fresh = cut_short(rig, monkeypatch)
 
     rig.display.render()
+    fresh.display.initialize()
 
-    assert {"20.1", "1013", "47.0", "312", "13:08"} <= {text for text, *_rest in _texts(rig.gfx)}
+    assert last_frame(rig.gfx.calls) == last_frame(fresh.gfx.calls)
+    assert rig.gfx.calls[-1] == ("update", (), {})
 
 
 def test_initialize_is_idempotent_and_reentry_repaints_everything() -> None:

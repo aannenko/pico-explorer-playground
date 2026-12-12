@@ -17,6 +17,8 @@ from _fakes import (
     assert_first_frame,
     bitmap8_width,
     circle_pixels,
+    fail_once,
+    last_frame,
     polygon_pixels,
     texts_outside_their_erase,
 )
@@ -489,29 +491,10 @@ def test_a_minute_boundary_redraws_only_the_badge_time(fake_ticks) -> None:
     assert _updates(rig.gfx.calls) == 1
 
 
-def _fail_once(target, name: str, monkeypatch, calls_before: int = 0) -> None:
-    """Make ``target``'s ``name`` raise ``MemoryError`` on its call after the next ``calls_before``, and only then."""
-    original = getattr(target, name)
-    calls = [0]
-
-    def failing(*args, **kwargs):
-        calls[0] += 1
-        if calls[0] == calls_before + 1:
-            raise MemoryError
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(target, name, failing)
-
-
-def _frame(calls: list[tuple[str, tuple, dict]]) -> list[tuple[str, tuple, dict]]:
-    """The calls from the last screen clear on."""
-    return calls[len(calls) - 1 - calls[::-1].index(("clear", (), {})):]
-
-
 def _cut_short_render(rig: _Rig, monkeypatch) -> _Rig:
     rig.entered().display.on_button_a()
     rig.now_sec += 600
-    _fail_once(countdown, "_format_hms", monkeypatch)
+    fail_once(countdown, "_format_hms", monkeypatch)
     with pytest.raises(MemoryError):
         rig.display.render()
     return _Rig().started(600)
@@ -531,7 +514,7 @@ def _cut_short_done_repaint(rig: _Rig, monkeypatch) -> _Rig:
 def _cut_short_catch_up_then_reset(rig: _Rig, monkeypatch) -> _Rig:
     rig.entered().display.on_button_a()
     rig.now_sec += 61 * _SEGMENT_SEC
-    _fail_once(rig.gfx, "polygon", monkeypatch, calls_before=1)
+    fail_once(rig.gfx, "polygon", monkeypatch, calls_before=1)
     with pytest.raises(MemoryError):
         rig.display.render()
     rig.display.on_button_b()
@@ -543,7 +526,7 @@ def _cut_short_reset_repaint(rig: _Rig, monkeypatch) -> _Rig:
     rig.now_sec += 3600
     rig.display.render()
     # The first text a repaint draws is the badge's, after the screen and the ring.
-    _fail_once(rig.gfx, "text", monkeypatch)
+    fail_once(rig.gfx, "text", monkeypatch)
     with pytest.raises(MemoryError):
         rig.display.on_button_b()
     return _Rig()
@@ -556,7 +539,7 @@ def _next_preset(rig: _Rig) -> _Rig:
 
 def _cut_short_preset_text(rig: _Rig, monkeypatch) -> _Rig:
     rig.entered()
-    _fail_once(rig.gfx, "text", monkeypatch)
+    fail_once(rig.gfx, "text", monkeypatch)
     with pytest.raises(MemoryError):
         rig.display.on_button_b()
     return _next_preset(_Rig())
@@ -564,7 +547,7 @@ def _cut_short_preset_text(rig: _Rig, monkeypatch) -> _Rig:
 
 def _cut_short_preset_push(rig: _Rig, monkeypatch) -> _Rig:
     rig.entered()
-    _fail_once(rig.gfx, "update", monkeypatch)
+    fail_once(rig.gfx, "update", monkeypatch)
     with pytest.raises(MemoryError):
         rig.display.on_button_b()
     return _next_preset(_Rig())
@@ -584,7 +567,7 @@ def test_a_frame_cut_short_by_an_exception_is_redrawn_whole_by_the_next_render(c
     rig.display.render()
     fresh.display.initialize()
 
-    assert _frame(rig.gfx.calls) == _frame(fresh.gfx.calls)
+    assert last_frame(rig.gfx.calls) == last_frame(fresh.gfx.calls)
     assert rig.gfx.calls[-1] == ("update", (), {})
 
 

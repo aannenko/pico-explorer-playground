@@ -479,6 +479,7 @@ class Display(_Display):
             _Quadrant(geometry, quadrant_layouts[i], i, band_edges[i], history.samples[i]) for i in range(len(METRICS))
         )
         self._active = False
+        self._screen_reset_due = True
         self._last_reading: tuple[float, float, float, float, str] | None = None
         self._commit_count = -1
 
@@ -486,24 +487,37 @@ class Display(_Display):
         if self._active:
             return
         self._active = True
-        gfx = self._gfx
-        gfx.set_pen(BLACK)
-        gfx.clear()
-        for quadrant in self._quadrants:
-            quadrant.draw_static()
-        # Before the badge, whose clock read can raise: a later render then still redraws every quadrant.
-        self._last_reading = None
-        self._commit_count = -1
-        self._clock_badge.draw()
-        self._draw_changes()
-        gfx.update()
+        self._screen_reset_due = True
+        self.render()
 
     def deinitialize(self) -> None:
         self._active = False
 
     def render(self) -> None:
-        if self._draw_changes():
-            self._gfx.update()
+        try:
+            screen_reset = self._screen_reset_due
+            if screen_reset:
+                self._reset_screen()
+            if self._draw_changes() or screen_reset:
+                self._gfx.update()
+        except Exception:
+            # A frame cut short, by a MemoryError say, leaves the panel and what the quadrants and cells last drew
+            # unknown, so the next render resets the screen, as re-entering the view does.
+            self._screen_reset_due = True
+            raise
+
+    def _reset_screen(self) -> None:
+        """Clear the screen, paint each quadrant's field and unit and the badge, and make the next ``_draw_changes``
+        draw every reading."""
+        gfx = self._gfx
+        gfx.set_pen(BLACK)
+        gfx.clear()
+        for quadrant in self._quadrants:
+            quadrant.draw_static()
+        self._last_reading = None
+        self._commit_count = -1
+        self._clock_badge.draw()
+        self._screen_reset_due = False
 
     def _draw_changes(self) -> bool:
         """Draw what changed since the last call; return whether anything was drawn."""
