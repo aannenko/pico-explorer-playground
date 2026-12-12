@@ -352,6 +352,8 @@ def test_every_boot_module_is_released_and_only_composition_imports_one() -> Non
 
     boot_names = {module_name(path) for path in PICO_SRC.rglob("*_boot.py")}
     assert boot_names <= set(BOOT_ONLY_MODULE_NAMES)
+    # main.py releases these two once the config is merged.
+    released_at_boot = set(BOOT_ONLY_MODULE_NAMES) | {"config_bootstrap", "config_defaults"}
     imports: list[tuple[str, str]] = []
     for path in PICO_SRC.rglob("*.py"):
         name = module_name(path)
@@ -359,7 +361,14 @@ def test_every_boot_module_is_released_and_only_composition_imports_one() -> Non
             continue
         # Importing app runs it, and through it the boot modules: main.py alone does, to compose the app.
         forbidden = boot_names if name == "main" else boot_names | {"app"}
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        # A function's imports run when it's called: in a module kept after boot, after the boot-only ones are gone.
+        late_ids: set[int] = set()
+        if name not in released_at_boot:
+            for scope in ast.walk(tree):
+                if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    late_ids.update(id(node) for node in ast.walk(scope))
+        for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 imported = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
@@ -368,7 +377,8 @@ def test_every_boot_module_is_released_and_only_composition_imports_one() -> Non
                 imported = [base] + [base + "." + alias.name for alias in node.names]
             else:
                 continue
-            imports.extend((name, module) for module in imported if module in forbidden)
+            node_forbidden = forbidden | released_at_boot if id(node) in late_ids else forbidden
+            imports.extend((name, module) for module in imported if module in node_forbidden)
     assert imports == []
 
 

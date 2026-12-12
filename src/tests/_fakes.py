@@ -40,6 +40,42 @@ def bitmap8_width(text: str, scale: int) -> int:
     return scale * (total + len(text) - 1)
 
 
+# bitmap8 glyphs with ink in the cell's bottom row, read off pimoroni-pico's font8_data.cpp.
+_BITMAP8_DESCENDERS = ",;gjpqy"
+
+
+def bitmap8_ink_box(text: str, x: int, y: int, scale: int) -> tuple[int, int, int, int]:
+    """The ``(x, y, width, height)`` box ``text`` drawn at ``(x, y)`` and ``scale`` in bitmap8 can ink: its first 7
+    rows, or all 8 if a glyph descends."""
+    rows = 8 if any(ch in _BITMAP8_DESCENDERS for ch in text) else 7
+    return (x, y, bitmap8_width(text, scale), rows * scale)
+
+
+def rect_contains(outer: tuple[int, int, int, int], inner: tuple[int, int, int, int]) -> bool:
+    """Whether the ``(x, y, width, height)`` rectangle ``inner`` lies within ``outer``."""
+    x, y, w, h = inner
+    ox, oy, ow, oh = outer
+    return ox <= x and oy <= y and x + w <= ox + ow and y + h <= oy + oh
+
+
+def texts_outside_their_erase(calls: list[tuple[str, tuple, dict]]) -> list[str]:
+    """Each text in ``calls`` that isn't drawn right after a rectangle, pen changes aside, holding its bitmap8 ink
+    box: each erase serves one text."""
+    last_rect = None
+    outside = []
+    for name, args, kwargs in calls:
+        if name == "rectangle":
+            last_rect = args
+        elif name == "text":
+            text, x, y = args
+            if last_rect is None or not rect_contains(last_rect, bitmap8_ink_box(text, x, y, kwargs["scale"])):
+                outside.append(text)
+            last_rect = None
+        elif name != "set_pen":
+            last_rect = None
+    return outside
+
+
 def circle_pixels(x_center: int, y_center: int, radius: int) -> set[tuple[int, int]]:
     """The pixels ``PicoGraphics.circle()`` fills, ported from pimoroni-pico's ``pico_graphics.cpp``."""
     pixels: set[tuple[int, int]] = set()

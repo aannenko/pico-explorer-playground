@@ -26,7 +26,16 @@ from displays.shared import _icons_data as icons
 from displays.shared.icons_p4 import icon_height, icon_width
 from services.sample_history import MISSING, SampleHistory
 
-from _fakes import FakePicoGraphics, add_icon, assert_first_frame, bitmap8_width, circle_pixels
+from _fakes import (
+    FakePicoGraphics,
+    add_icon,
+    assert_first_frame,
+    bitmap8_ink_box,
+    bitmap8_width,
+    circle_pixels,
+    rect_contains,
+    texts_outside_their_erase,
+)
 from conftest import utc_epoch
 
 _NAN = float("nan")
@@ -40,8 +49,6 @@ _SHADES = (ORANGE_SHADE, PINK_SHADE, SKY_SHADE, GREEN_SHADE)
 _QUADRANTS = ((0, 0, 119, 119), (122, 0, 118, 119), (0, 122, 119, 118), (122, 122, 118, 118))
 _GRAPH_ROWS = ((1, 23), (1, 23), (217, 239), (217, 239))
 _GRAPH_COLUMNS = 119
-# bitmap8 glyphs with ink in the cell's bottom row, read off pimoroni-pico's font8_data.cpp.
-_DESCENDERS = ",;gjpqy"
 
 
 class _Reader:
@@ -158,16 +165,6 @@ def _texts(gfx: FakePicoGraphics) -> list[tuple[str, int, int, int, int]]:
 def _rects(gfx: FakePicoGraphics) -> list[tuple[int, int, int, int, int]]:
     return [(*args, pen) for name, args, pen in _draws(gfx) if name == "rectangle"]
 
-
-def _text_box(text: str, x: int, y: int, scale: int) -> tuple[int, int, int, int]:
-    rows = 8 if any(ch in _DESCENDERS for ch in text) else 7
-    return (x, y, bitmap8_width(text, scale), rows * scale)
-
-
-def _inside(inner: tuple[int, int, int, int], outer: tuple[int, int, int, int]) -> bool:
-    x, y, w, h = inner
-    ox, oy, ow, oh = outer
-    return ox <= x and oy <= y and x + w <= ox + ow and y + h <= oy + oh
 
 
 def _columns(
@@ -427,8 +424,9 @@ def test_circle_fills_exactly_the_pixels_whose_squared_distance_is_under_r_times
 def test_a_value_that_reaches_the_badge_is_refused() -> None:
     class _WideValuePanel(FakePicoGraphics):
         def measure_text(self, text: str, scale: int) -> int:
-            # As wide as at scale 4: the range still fits, so only the value can reach the badge.
-            return super().measure_text(text, 4 if text == sensors_boot._WIDEST_VALUE_TEXT else scale)
+            # The widest value shape, as text_size measures it, as wide as at scale 4: the range still fits, so only
+            # the value can reach the badge.
+            return super().measure_text(text, 4 if text == "-00.0" else scale)
 
     with pytest.raises(RuntimeError, match="overlap or leave"):
         _layout(_WideValuePanel())
@@ -815,16 +813,8 @@ def test_every_text_stays_inside_the_cell_erased_for_it(fake_ticks) -> None:
     rig.display.initialize()
     _churn(rig, fake_ticks)
 
-    last_rect = None
-    texts = 0
-    for name, args, _pen in _draws(rig.gfx):
-        if name == "rectangle":
-            last_rect = args
-        elif name == "text":
-            text, x, y, scale = args
-            assert _inside(_text_box(text, x, y, scale), last_rect), text
-            texts += 1
-    assert texts > 30
+    assert texts_outside_their_erase(rig.gfx.calls) == []
+    assert len(_texts(rig.gfx)) > 30
 
 
 def test_redraws_after_the_first_frame_never_touch_the_badge_outside_its_cells(fake_ticks) -> None:
@@ -836,10 +826,10 @@ def test_redraws_after_the_first_frame_never_touch_the_badge_outside_its_cells(f
         if name == "rectangle":
             box = args
         elif name == "text":
-            box = _text_box(*args)
+            box = bitmap8_ink_box(*args)
         else:
             continue
-        if any(_inside(box, cell) for cell in rig.badge_geom.cell_rects):
+        if any(rect_contains(cell, box) for cell in rig.badge_geom.cell_rects):
             continue
         x, y, w, h = box
         assert not any((px, py) in badge for px in range(x, x + w) for py in range(y, y + h)), (name, args)

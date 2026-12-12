@@ -5,9 +5,8 @@ from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
 from displays.shared.clock_badge import Geometry
-from displays.shared.header import MONTH_NAMES, WEEKDAY_NAMES
-from displays.shared.header_boot import WIDEST_MDAY_TEXT, WIDEST_TIME_TEXT, widest_name
-from displays.shared.typography import DESCENDER_ROWS, FONT_HEIGHT_PX, LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE
+from displays.shared.dates import MONTH_NAMES, WEEKDAY_NAMES
+from displays.shared.typography import LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE, text_size
 
 # Black space between the smallest disc that holds every badge line and the ring.
 _PADDING_PX = const(5)
@@ -32,27 +31,20 @@ def build_geometry(pico_graphics: PicoGraphics, ui_scale: int) -> Geometry:
     label_scale = SMALL_TEXT_SCALE * ui_scale
     time_scale = LARGE_TEXT_SCALE * ui_scale
     margin = MARGIN_PX * ui_scale
-    ink_rows = FONT_HEIGHT_PX - DESCENDER_ROWS
-    label_ink_height = ink_rows * label_scale
-    time_height = ink_rows * time_scale
-    weekday_width = pico_graphics.measure_text(
-        widest_name(pico_graphics, WEEKDAY_NAMES, label_scale), scale=label_scale
-    )
-    date_width = pico_graphics.measure_text(
-        WIDEST_MDAY_TEXT + " " + widest_name(pico_graphics, MONTH_NAMES, label_scale), scale=label_scale
-    )
-    time_width = pico_graphics.measure_text(WIDEST_TIME_TEXT, scale=time_scale)
+    # The texts _format_badge prints.
+    weekday_width, weekday_height = text_size(pico_graphics, WEEKDAY_NAMES, label_scale)
+    time_width, time_height = text_size(pico_graphics, ("##:##",), time_scale)
+    date_width, date_height = text_size(pico_graphics, ("## " + month for month in MONTH_NAMES), label_scale)
 
-    # Centres the lines' ink plus the date's descenders.
-    block_height = 2 * label_ink_height + time_height + 2 * margin + DESCENDER_ROWS * label_scale
+    # Centres the lines' cells, the date's descender row included.
+    block_height = weekday_height + time_height + date_height + 2 * margin
     weekday_y = y_center - block_height // 2
-    time_y = weekday_y + label_ink_height + margin
+    time_y = weekday_y + weekday_height + margin
     date_y = time_y + time_height + margin
-    # Each line's text is centred in the rectangle its widest text needs; only the date descends.
     geom.cell_rects = (
-        (x_center - weekday_width // 2, weekday_y, weekday_width, label_ink_height),
+        (x_center - weekday_width // 2, weekday_y, weekday_width, weekday_height),
         (x_center - time_width // 2, time_y, time_width, time_height),
-        (x_center - date_width // 2, date_y, date_width, FONT_HEIGHT_PX * label_scale),
+        (x_center - date_width // 2, date_y, date_width, date_height),
     )
     geom.cell_scales = (label_scale, time_scale, label_scale)
 

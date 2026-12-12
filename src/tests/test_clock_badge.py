@@ -6,7 +6,7 @@ from displays.shared import clock_badge, clock_badge_boot
 from displays.shared.clock_badge import ClockBadge
 from displays.shared.palette import BLACK, DARK_GRAY, GRAY, WHITE
 
-from _fakes import FakePicoGraphics, circle_pixels
+from _fakes import FakePicoGraphics, circle_pixels, texts_outside_their_erase
 from conftest import utc_epoch
 
 _MONDAY_1308 = utc_epoch(2026, 11, 2, 13, 8, 0)
@@ -46,6 +46,18 @@ def test_format_badge() -> None:
     assert clock_badge._format_badge(_MONDAY_1308) == ("Mon", "13:08", "2 Nov")
     assert clock_badge._format_badge(utc_epoch(2027, 3, 28, 0, 5, 59)) == ("Sun", "00:05", "28 Mar")
     assert clock_badge._format_badge(utc_epoch(2027, 5, 30, 23, 59, 0)) == ("Sun", "23:59", "30 May")
+
+
+@pytest.mark.parametrize(
+    "month, mday, weekday, date",
+    [
+        (1, 3, "Mon", "3 Jan"), (2, 1, "Tue", "1 Feb"), (3, 1, "Wed", "1 Mar"), (4, 6, "Thu", "6 Apr"),
+        (5, 5, "Fri", "5 May"), (6, 3, "Sat", "3 Jun"), (7, 2, "Sun", "2 Jul"), (8, 1, "Tue", "1 Aug"),
+        (9, 6, "Wed", "6 Sep"), (10, 5, "Thu", "5 Oct"), (11, 3, "Fri", "3 Nov"), (12, 2, "Sat", "2 Dec"),
+    ],
+)
+def test_format_badge_names_every_month_and_weekday(month: int, mday: int, weekday: str, date: str) -> None:
+    assert clock_badge._format_badge(utc_epoch(2028, month, mday, 12, 0, 0)) == (weekday, "12:00", date)
 
 
 def test_geometry_matches_the_approved_design() -> None:
@@ -92,6 +104,19 @@ def test_draw_rewrites_texts_already_shown(fake_ticks) -> None:
     badge.draw()
 
     assert [entry[1] for entry in _painted(gfx) if entry[0] == "text"] == ["Mon", "13:08", "2 Nov"]
+
+
+def test_every_weekday_date_and_time_stays_inside_the_cell_erased_for_it(fake_ticks) -> None:
+    badge, gfx, clock = _badge()
+    # The weekday and date change daily, the time each minute; each is shown in its own cell.
+    for day in range(366):
+        clock.now_sec = utc_epoch(2028, 1, 1, 23, 59, 0) + day * 86400
+        badge.draw()
+    for minute in range(1440):
+        clock.now_sec = utc_epoch(2028, 2, 29, 0, 0, 0) + minute * 60
+        badge.draw()
+
+    assert texts_outside_their_erase(gfx.calls) == []
 
 
 def test_write_clock_reads_the_clock_only_once_a_minute_boundary_passes(fake_ticks) -> None:

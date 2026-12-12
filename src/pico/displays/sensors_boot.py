@@ -6,15 +6,14 @@ from picographics import PicoGraphics  # type: ignore
 
 from displays import sensors
 from displays.shared import clock_badge, icons_p4
-from displays.shared.typography import DESCENDER_ROWS, FONT_HEIGHT_PX, LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE
+from displays.shared.typography import INK_ROWS, LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE, text_size
 
 _HISTORY_MS = const(24 * 3600 * 1000)
 _GUTTER_PX = const(3)
 _ICON_ROW_PX = const(28)
-# Its width is the budget every value string must fit: 63 px at bitmap8 scale 3.
-# "-99.9", the widest sensors._format_value emits, also measures 63; its integer limits "9999"
-# and "-999" measure 57 and 54.
-_WIDEST_VALUE_TEXT = "-88.8"
+# The longest text of each kind sensors._format_value prints with at most one decimal: a value rounded within
+# (-100, 100), and its integer limits.
+_VALUE_SHAPES = ("-##.#", "-###", "####")
 
 
 def build_layout(
@@ -47,6 +46,14 @@ def _place(start: int, length: int, from_end: bool, offset: int, size: int) -> i
     return start + offset
 
 
+def _range_texts():  # -> Iterator[str]
+    """Yield each kind of text a range cell shows: two values, or the warm-up notice."""
+    for lo in _VALUE_SHAPES:
+        for hi in _VALUE_SHAPES:
+            yield lo + sensors.RANGE_SEPARATOR + hi
+    yield sensors.WARMING_TEXT
+
+
 class _Layout:
     """The Sensors view's ``geom``, the spans, sizes and offsets its quadrants are placed by, and the ``badge`` they
     keep clear of."""
@@ -73,19 +80,11 @@ class _Layout:
         geom.column_width = ui_scale
         geom.line_thickness = ui_scale
 
-        ink_rows = FONT_HEIGHT_PX - DESCENDER_ROWS
-        self.value_width = pico_graphics.measure_text(_WIDEST_VALUE_TEXT, scale=value_text_scale)
-        self.value_height = ink_rows * value_text_scale
-        self.range_width = max(
-            pico_graphics.measure_text(
-                _WIDEST_VALUE_TEXT + sensors.RANGE_SEPARATOR + _WIDEST_VALUE_TEXT,
-                scale=label_text_scale,
-            ),
-            pico_graphics.measure_text(sensors.WARMING_TEXT, scale=label_text_scale),
+        self.value_width, self.value_height = text_size(
+            pico_graphics, _VALUE_SHAPES + (sensors.PLACEHOLDER_TEXT,), value_text_scale
         )
-        self.label_ink_height = ink_rows * label_text_scale
-        # The whole cell, since "warming..." descends.
-        self.range_height = FONT_HEIGHT_PX * label_text_scale
+        self.range_width, self.range_height = text_size(pico_graphics, _range_texts(), label_text_scale)
+        self.label_ink_height = INK_ROWS * label_text_scale
         self.icon_row_height = _ICON_ROW_PX * ui_scale
         geom.icon_scale = self.icon_row_height // max(
             icons_p4.icon_height(metric[1][0]) for metric in sensors.METRICS

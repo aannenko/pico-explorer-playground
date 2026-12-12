@@ -8,7 +8,7 @@ digit there would silently shift every width it feeds.
 
 import pytest
 
-from _fakes import FakePicoGraphics
+from _fakes import FakePicoGraphics, texts_outside_their_erase
 
 
 # Measured on a Pimoroni Pico Explorer (MicroPython 1.27.0, bitmap8) via
@@ -67,3 +67,14 @@ def test_measure_text_rejects_untabulated_glyph() -> None:
     guessed width that a layout assertion would silently trust."""
     with pytest.raises(ValueError, match="printable ASCII"):
         FakePicoGraphics().measure_text("SMĚSNÝ", scale=3)
+
+
+def test_a_text_redrawn_without_its_own_erase_is_outside_it() -> None:
+    gfx = FakePicoGraphics()
+    gfx.rectangle(0, 0, 4, 7)
+    gfx.set_pen(1)
+    gfx.text("0", 0, 0, scale=1)
+    gfx.update()
+    gfx.text("1", 0, 0, scale=1)
+
+    assert texts_outside_their_erase(gfx.calls) == ["1"]

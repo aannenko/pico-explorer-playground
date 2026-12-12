@@ -76,7 +76,9 @@ class Display(_Display):
     """Countdown view: a preset-duration timer shown as a ring draining around the clock badge, with the preset, the
     state and the time elapsed and remaining in the corners.
 
-    ``clock_badge`` must be built on the badge geometry ``geometry`` was built around.
+    ``clock_badge`` must be built on the badge geometry ``geometry`` was built around.  ``countdown_timer`` must only
+    ever be configured with a preset, ``LABELS[i]`` for ``DURATIONS_SEC[i]``, which the view does itself: the corner
+    cells are sized for the presets' texts alone.
     """
 
     def __init__(self, geometry: Geometry, clock_badge: ClockBadge, countdown_timer: CountdownTimer) -> None:

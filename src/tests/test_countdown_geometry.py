@@ -31,8 +31,8 @@ def test_the_ring_wraps_the_badge_and_the_texts_sit_a_margin_in_from_the_corners
     badge = clock_badge_boot.build_geometry(FakePicoGraphics(size, size), scale)
     margin = 8 * scale
     text_scale = 3 * scale
-    cell_height = 8 * text_scale
-    # The bottom cells' ink ends a margin above the edge; their descender row lies below it.
+    # No corner text descends, so each cell is as tall as its ink, which ends a margin from the edge.
+    cell_height = 7 * text_scale
     bottom_y = size - margin - 7 * text_scale
 
     assert (geom.x_center, geom.y_center, geom.text_scale) == (badge.x_center, badge.y_center, text_scale)
@@ -47,10 +47,22 @@ def test_the_ring_wraps_the_badge_and_the_texts_sit_a_margin_in_from_the_corners
     assert geom.remaining_rect == (size - margin - remaining_width, bottom_y, remaining_width, cell_height)
 
 
+def test_a_preset_past_99_hours_widens_the_time_cells_for_its_third_hour_digit(monkeypatch) -> None:
+    hundred_hours_sec = 100 * 3600
+    monkeypatch.setattr(countdown_boot, "DURATIONS_SEC", countdown.DURATIONS_SEC + (hundred_hours_sec,))
+
+    geom = _geometry(480, 480)
+
+    elapsed_text = countdown._format_hms(hundred_hours_sec)
+    assert elapsed_text == "100:00:00"
+    assert geom.elapsed_rect[2] >= bitmap8_width(elapsed_text, 3)
+    assert geom.remaining_rect[2] >= bitmap8_width("-" + elapsed_text, 3)
+
+
 @pytest.mark.parametrize(
     "width, height, error",
     [
-        (240, 235, "corner texts overlap the ring"),
+        (240, 232, "corner texts overlap the ring"),
         (225, 240, "corner texts overlap the ring"),
         (400, 159, "ring larger than the panel"),
         (159, 400, "ring larger than the panel"),
@@ -63,7 +75,7 @@ def test_a_panel_too_small_for_the_ring_or_its_texts_is_refused(width: int, heig
 
 
 def test_the_smallest_panels_that_fit_keep_every_text_clear_of_the_ring() -> None:
-    _geometry(240, 236)
+    _geometry(240, 233)
     _geometry(226, 240)
     # Its centre on row 80, the ring's polygons just reach rows 0 and 160.
     _geometry(400, 161)

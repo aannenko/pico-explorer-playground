@@ -216,6 +216,16 @@ def test_calendar_fits_at_inclusive_badge_slot_glyph_and_heading_boundaries() ->
             geometry(**settings)
 
 
+def test_the_start_times_end_where_a_weekday_wider_than_a_time_would() -> None:
+    class _WideWednesdayPanel(FakePicoGraphics):
+        def measure_text(self, text: str, scale: int) -> int:
+            return super().measure_text(text, scale) + (40 * scale if text == "Wed" else 0)
+
+    geom = calendar_boot.build_geometry(_WideWednesdayPanel(), 1, 8, 8)
+
+    assert geom.time_right == bitmap8_width("Wed", 2) + 80 > bitmap8_width("00:00", 2)
+
+
 # ---------------------------------------------------------------------------
 # Durations
 # ---------------------------------------------------------------------------

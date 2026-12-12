@@ -12,7 +12,14 @@ from displays.shared.clock_badge import ClockBadge
 from displays.shared.palette import BLACK, DARK_GRAY, GRAY, ORANGE, WHITE
 from services.countdown_timer import DONE, INITIAL, PAUSED, RUNNING, CountdownTimer
 
-from _fakes import FakePicoGraphics, assert_first_frame, bitmap8_width, circle_pixels, polygon_pixels
+from _fakes import (
+    FakePicoGraphics,
+    assert_first_frame,
+    bitmap8_width,
+    circle_pixels,
+    polygon_pixels,
+    texts_outside_their_erase,
+)
 from conftest import utc_epoch
 
 _START_SEC = 1000
@@ -182,11 +189,11 @@ def _px_off(angle: float, radius: float, boundary_deg: float) -> float:
 @pytest.mark.parametrize(
     "state, digests",
     [
-        (INITIAL, ("d8e96a435459d6acfd84", "d396c646ef435c155032", "1d196dd7fa79e3fe5106")),
+        (INITIAL, ("d8e96a435459d6acfd84", "08da91187b71fa5983ee", "c79dd8c6e4abc25d494e")),
         # 125 s in: one two-segment clearing polygon.
-        (RUNNING, ("8d4b9044427d47b5b4d0", "ad9dd74b9c4968ae50af", "95490ef3b9c22bfdc851")),
-        (PAUSED, ("09af88a6c73156155da6", "ad9dd74b9c4968ae50af", "f119e3504fac5bbd49f5")),
-        (DONE, ("0cb3e86fb4f0fec0988b", "51cafdf17a785d51e845", "76dab98c0c02b668ca74")),
+        (RUNNING, ("8d4b9044427d47b5b4d0", "2bfdf129b56d8595dfdc", "96b516f3c2a315657ef7")),
+        (PAUSED, ("09af88a6c73156155da6", "2bfdf129b56d8595dfdc", "305122e4cf4f03ffc44b")),
+        (DONE, ("0cb3e86fb4f0fec0988b", "f81f141a3b9b693d5d6d", "47a796a66fd6014d85ac")),
     ],
     ids=["idle", "running", "paused", "done"],
 )
@@ -233,6 +240,30 @@ def test_entering_shows_the_state_in_the_corners_around_the_ring_and_badge(state
     rings = [entry for entry in _painted(calls) if entry[0] == "circle" and entry[-1] == ORANGE]
     assert rings == ([] if state == DONE else [("circle", 120, 120, 78, ORANGE)])
     assert _updates(calls) == 1 and calls[-1][0] == "update"
+
+
+@pytest.mark.parametrize("preset", range(len(DURATIONS_SEC)), ids=countdown.LABELS)
+def test_every_corner_text_of_a_preset_stays_inside_the_cell_erased_for_it(preset: int) -> None:
+    rig = _Rig().entered()
+    total_sec = DURATIONS_SEC[preset]
+    rig.timer.configure(countdown.LABELS[preset], total_sec)
+    rig.display.render()
+    rig.display.on_button_a()
+    start_sec = rig.now_sec
+    for elapsed_sec in sorted({0, 1, 59, 3599, total_sec - 1}):
+        if elapsed_sec >= total_sec:
+            continue
+        rig.now_sec = start_sec + elapsed_sec
+        rig.display.render()
+        # Paused, then running again.
+        rig.display.on_button_a()
+        rig.display.on_button_a()
+    rig.now_sec = start_sec + total_sec
+    rig.timer._tick()
+    rig.display.render()
+
+    assert rig.timer.state == DONE
+    assert texts_outside_their_erase(rig.gfx.calls) == []
 
 
 def test_initialize_is_idempotent_and_reentry_repaints_everything() -> None:

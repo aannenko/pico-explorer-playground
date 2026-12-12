@@ -7,17 +7,16 @@ from array import array
 from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
-from displays.countdown import DONE_TEXT, LABELS, PAUSED_TEXT, RING_SEGMENTS, Geometry
+from displays.base import ALIGN_LEFT, ALIGN_RIGHT
+from displays.countdown import DONE_TEXT, DURATIONS_SEC, LABELS, PAUSED_TEXT, RING_SEGMENTS, Geometry
 from displays.shared import clock_badge
-from displays.shared.typography import DESCENDER_ROWS, FONT_HEIGHT_PX, LARGE_TEXT_SCALE, MARGIN_PX
+from displays.shared.typography import INK_ROWS, LARGE_TEXT_SCALE, MARGIN_PX, text_rect
 
 _RING_PX = const(24)
 # How far the clearing polygons reach past the ring's outer edge, in panel pixels at any scale: circle() fills up to
 # half a pixel past its radius, and a polygon's edges are chords.
 _RING_OVERDRAW_PX = const(2)
-# '0' is a widest digit in bitmap8, and every preset prints two hour digits.
-_WIDEST_ELAPSED_TEXT = "00:00:00"
-_WIDEST_REMAINING_TEXT = "-00:00:00"
+_SEC_PER_HOUR = const(3600)
 
 
 def build_geometry(pico_graphics: PicoGraphics, ui_scale: int, badge: clock_badge.Geometry) -> Geometry:
@@ -44,17 +43,15 @@ def build_geometry(pico_graphics: PicoGraphics, ui_scale: int, badge: clock_badg
     text_scale = LARGE_TEXT_SCALE * ui_scale
     geom.text_scale = text_scale
     margin = MARGIN_PX * ui_scale
-    label_width = max(pico_graphics.measure_text(label, scale=text_scale) for label in LABELS)
-    status_width = max(pico_graphics.measure_text(text, scale=text_scale) for text in (PAUSED_TEXT, DONE_TEXT))
-    elapsed_width = pico_graphics.measure_text(_WIDEST_ELAPSED_TEXT, scale=text_scale)
-    remaining_width = pico_graphics.measure_text(_WIDEST_REMAINING_TEXT, scale=text_scale)
-    # The margins are measured to ink; each cell erases its whole font cell.
-    cell_height = FONT_HEIGHT_PX * text_scale
-    bottom_y = height - margin - (FONT_HEIGHT_PX - DESCENDER_ROWS) * text_scale
-    geom.label_rect = (margin, margin, label_width, cell_height)
-    geom.status_rect = (width - margin - status_width, margin, status_width, cell_height)
-    geom.elapsed_rect = (margin, bottom_y, elapsed_width, cell_height)
-    geom.remaining_rect = (width - margin - remaining_width, bottom_y, remaining_width, cell_height)
+    # Elapsed and remaining time never pass the longest preset, whose hours _format_hms pads to two digits.
+    hms = "#" * max(2, len(str(max(DURATIONS_SEC) // _SEC_PER_HOUR))) + ":##:##"
+    # The bottom cells' ink ends a margin above the panel's edge, as the margins are measured to ink.
+    bottom_y = height - margin - INK_ROWS * text_scale
+    right = width - margin
+    geom.label_rect = text_rect(pico_graphics, LABELS, text_scale, margin, margin, ALIGN_LEFT)
+    geom.status_rect = text_rect(pico_graphics, (PAUSED_TEXT, DONE_TEXT), text_scale, right, margin, ALIGN_RIGHT)
+    geom.elapsed_rect = text_rect(pico_graphics, (hms,), text_scale, margin, bottom_y, ALIGN_LEFT)
+    geom.remaining_rect = text_rect(pico_graphics, ("-" + hms,), text_scale, right, bottom_y, ALIGN_RIGHT)
     _check_cells(
         (geom.label_rect, geom.status_rect, geom.elapsed_rect, geom.remaining_rect),
         width,

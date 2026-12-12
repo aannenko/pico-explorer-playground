@@ -5,8 +5,7 @@ import time
 import pytest
 
 from _fakes import FakePicoGraphics
-from displays.shared.header import format_header_time
-from displays.shared.header_boot import header_date_x, header_fits
+from displays import calendar, calendar_boot
 
 _DAY_SEC = 86400
 
@@ -20,23 +19,23 @@ class TestFormatHeaderTime:
         ],
     )
     def test_formats_a_zero_padded_24_hour_time_and_a_date_with_an_unpadded_day(self, fields, header):
-        assert format_header_time(time.mktime(fields)) == header
+        assert calendar._format_header_time(time.mktime(fields)) == header
 
 
 class TestHeaderDateX:
     def test_date_starts_after_the_widest_time_and_a_space(self):
         gfx = FakePicoGraphics()
 
-        assert header_date_x(gfx, 3) == 75  # "00:00" 63 px + a space's 12 px advance
+        assert calendar_boot._header_date_x(gfx, 3) == 75  # "00:00" 63 px + a space's 12 px advance
 
 
 class TestHeaderFits:
     def _widest_header_px(self, gfx: FakePicoGraphics, scale: int) -> int:
-        """The widest header over two years of days, its date placed at ``header_date_x``."""
+        """The widest header over two years of days, its date placed at ``_header_date_x``."""
         start = time.mktime((2026, 1, 1, 0, 0, 0, 0, 0))
-        date_x = header_date_x(gfx, scale)
+        date_x = calendar_boot._header_date_x(gfx, scale)
         return max(
-            date_x + gfx.measure_text(format_header_time(start + day * _DAY_SEC)[1], scale=scale)
+            date_x + gfx.measure_text(calendar._format_header_time(start + day * _DAY_SEC)[1], scale=scale)
             for day in range(731)
         )
 
@@ -46,7 +45,7 @@ class TestHeaderFits:
         gfx = FakePicoGraphics()
         width, _height = gfx.get_bounds()
 
-        assert header_fits(gfx, scale, width) is fits
+        assert calendar_boot._header_fits(gfx, scale, width) is fits
 
     def test_boundary_is_the_widest_real_header(self):
         """The check must bound every date the formatter emits, and no more: it fits exactly the widest one."""
@@ -54,5 +53,5 @@ class TestHeaderFits:
         widest = self._widest_header_px(gfx, 3)
 
         assert widest == 222
-        assert header_fits(gfx, 3, widest)
-        assert not header_fits(gfx, 3, widest - 1)
+        assert calendar_boot._header_fits(gfx, 3, widest)
+        assert not calendar_boot._header_fits(gfx, 3, widest - 1)

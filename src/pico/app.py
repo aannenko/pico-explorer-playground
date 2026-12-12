@@ -74,6 +74,7 @@ _BOOT_ONLY_MODULES = (
     "displays.shared.palette",
     "displays.status",
     "displays.shared.typography",
+    "displays.shared.dates",
     "hardware.explorer",
     "hardware",
     "displays.shared._icons_data",
@@ -81,7 +82,6 @@ _BOOT_ONLY_MODULES = (
     "displays.sensors_boot",
     "displays.calendar_boot",
     "displays.shared.clock_badge_boot",
-    "displays.shared.header_boot",
 )
 
 

@@ -6,7 +6,7 @@ from picographics import PicoGraphics  # type: ignore
 from displays.base import Display as _Display
 from displays.shared.palette import BLACK, DARK_GRAY, GRAY, LABEL_FOR_SLOT, RED, STREAM_COLORS, WHITE
 from displays.shared import icons_p4
-from displays.shared.header import WEEKDAY_NAMES, format_header_time
+from displays.shared.dates import MONTH_NAMES, WEEKDAY_NAMES
 from scheduling.event import Event
 from utilities.log import log_exception
 
@@ -22,6 +22,13 @@ _HOURS_PER_DAY = const(24)
 _MS_PER_SEC = const(1000)
 
 _NO_STREAM = const(-1)
+
+
+def _format_header_time(local_epoch: int) -> tuple[str, str]:
+    """Return the header's time and date for ``local_epoch``, e.g. ``("13:08", "Mon 2 Nov")``."""
+    fields = time.gmtime(local_epoch)
+    month, mday, hour, minute = fields[1:5]
+    return f"{hour:02}:{minute:02}", WEEKDAY_NAMES[fields[6]] + " " + str(mday) + " " + MONTH_NAMES[month - 1]
 
 
 def _format_duration(sec: int) -> str:
@@ -221,7 +228,7 @@ class Display(_Display):
     def _draw_header(self, now_local: int, source_failed: bool) -> None:
         geom = self._geom
         gfx = self._gfx
-        time_text, date_text = format_header_time(now_local)
+        time_text, date_text = _format_header_time(now_local)
         gfx.set_pen(WHITE)
         gfx.text(time_text, 0, 0, scale=geom.header_text_scale)
         gfx.set_pen(RED if source_failed else GRAY)
@@ -236,7 +243,7 @@ class Display(_Display):
         if start_local // _SEC_PER_DAY == today + 1:
             text = TOMORROW_TEXT
         else:
-            text = format_header_time(start_local)[1]
+            text = _format_header_time(start_local)[1]
         self._gfx.set_pen(GRAY)
         self._gfx.text(
             text, geom.field_x, geom.body_top + slot * geom.slot_pitch + geom.field_pad, scale=geom.label_text_scale
@@ -305,8 +312,7 @@ class Display(_Display):
 
         fields = time.gmtime(start_local)
         if in_progress and start_local // _SEC_PER_DAY < today:
-            weekday_start = 3 * fields[6]
-            time_text = WEEKDAY_NAMES[weekday_start:weekday_start + 3]
+            time_text = WEEKDAY_NAMES[fields[6]]
         else:
             time_text = f"{fields[3]:02}:{fields[4]:02}"
         gfx.set_pen(WHITE if in_progress else GRAY)

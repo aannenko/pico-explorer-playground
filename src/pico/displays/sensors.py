@@ -33,7 +33,7 @@ _SAMPLES_PER_DIGIT = const(5)
 _LOG_UNITS = const(3500)
 
 RANGE_SEPARATOR = ".."
-_PLACEHOLDER_TEXT = "--"
+PLACEHOLDER_TEXT = "--"
 WARMING_TEXT = "warming..."
 
 # Per metric in ``PimoroniBME690.read()`` order, which also places the quadrants left to right, then top to
@@ -341,7 +341,7 @@ class _Quadrant:
             pen = BLACK
         else:
             icon = self._icon if self._icon is not None else self._icons[_TYPICAL_INDOOR_BAND_INDEX]
-            text = _PLACEHOLDER_TEXT
+            text = PLACEHOLDER_TEXT
             pen = DARK_GRAY
         if icon != self._icon:
             gfx = self._gfx

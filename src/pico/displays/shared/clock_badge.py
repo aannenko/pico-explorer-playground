@@ -3,7 +3,7 @@ import time
 from picographics import PicoGraphics  # type: ignore
 
 from displays.base import ALIGN_CENTER, TextCell
-from displays.shared.header import MONTH_NAMES, WEEKDAY_NAMES
+from displays.shared.dates import MONTH_NAMES, WEEKDAY_NAMES
 from displays.shared.palette import BLACK, DARK_GRAY, GRAY, WHITE
 
 # Weekday, time and date, top to bottom.
@@ -14,12 +14,10 @@ def _format_badge(local_epoch: int) -> tuple[str, str, str]:
     """Return the badge's weekday, time and date for ``local_epoch``, e.g. ``("Mon", "13:08", "2 Nov")``."""
     fields = time.gmtime(local_epoch)
     month, mday, hour, minute = fields[1:5]
-    weekday_start = 3 * fields[6]
-    month_start = 3 * (month - 1)
     return (
-        WEEKDAY_NAMES[weekday_start:weekday_start + 3],
+        WEEKDAY_NAMES[fields[6]],
         f"{hour:02}:{minute:02}",
-        str(mday) + " " + MONTH_NAMES[month_start:month_start + 3],
+        str(mday) + " " + MONTH_NAMES[month - 1],
     )
 
 
