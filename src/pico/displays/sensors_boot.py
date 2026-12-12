@@ -5,24 +5,12 @@ from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
 from displays import sensors
-from displays.shared import icons_p4
-from displays.shared.header import MONTH_NAMES, WEEKDAY_NAMES
-from displays.shared.header_boot import WIDEST_MDAY_TEXT, WIDEST_TIME_TEXT, widest_name
-from displays.shared.typography import LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
+from displays.shared import clock_badge, icons_p4
+from displays.shared.typography import DESCENDER_ROWS, LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE
 
 _HISTORY_MS = const(24 * 3600 * 1000)
 _GUTTER_PX = const(3)
-# Every gap between neighbouring texts, icons and graphs, in a quadrant or the badge, and from a text or icon to the
-# panel edge or the gutter.
-_MARGIN_PX = const(8)
 _ICON_ROW_PX = const(28)
-# bitmap8's bottom cell row holds only descenders, which values, times and weekday names never use.
-_DESCENDER_ROWS = const(1)
-# Black space between the smallest disc that holds every badge line and the ring.
-_BADGE_PADDING_PX = const(5)
-# The badge is a 2-px DARK_GRAY ring with a 2-px black border outside it.
-_BADGE_RING_PX = const(2)
-_BADGE_BORDER_PX = const(2)
 # Its width is the budget every value string must fit: 63 px at bitmap8 scale 3.
 # "-99.9", the widest sensors._format_value emits, also measures 63; its integer limits "9999"
 # and "-999" measure 57 and 54.
@@ -35,15 +23,16 @@ def build_layout(
     font_height: int,
     ui_scale: int,
     tick_period_ms: int,
+    badge: clock_badge.Geometry,
 ) -> tuple[sensors.Geometry, tuple[sensors.QuadrantLayout, ...]]:
     """Return the Sensors view's geometry, and its quadrants' layouts in ``sensors.METRICS`` order.
 
-    The panel splits into four quadrants around a date and time badge.  From the gutter outward a quadrant stacks its
-    band icon and unit, its value, its range and its graph; a right-hand quadrant aligns them to the panel's right
-    edge.  Raises ``RuntimeError`` if a graph or icon cannot fit, or a quadrant's elements overlap each other or the
-    badge, or leave the quadrant.
+    The panel splits into four quadrants around ``badge``.  From the gutter outward a quadrant stacks its band icon
+    and unit, its value, its range and its graph; a right-hand quadrant aligns them to the panel's right edge.  Raises
+    ``RuntimeError`` if a graph or icon cannot fit, or a quadrant's elements overlap each other or the badge, or
+    leave the quadrant.
     """
-    layout = _Layout(pico_graphics, font, font_height, ui_scale, tick_period_ms)
+    layout = _Layout(pico_graphics, font, font_height, ui_scale, tick_period_ms, badge)
     return layout.geom, tuple(layout.place_quadrant(i) for i in range(len(sensors.METRICS)))
 
 
@@ -61,7 +50,8 @@ def _place(start: int, length: int, from_end: bool, offset: int, size: int) -> i
 
 
 class _Layout:
-    """The Sensors view's ``geom``, and the spans, sizes and offsets its quadrants are placed by."""
+    """The Sensors view's ``geom``, the spans, sizes and offsets its quadrants are placed by, and the ``badge`` they
+    keep clear of."""
 
     def __init__(
         self,
@@ -70,9 +60,11 @@ class _Layout:
         font_height: int,
         ui_scale: int,
         tick_period_ms: int,
+        badge: clock_badge.Geometry,
     ) -> None:
         geom = sensors.Geometry()
         self.geom = geom
+        self.badge = badge
         geom.pico_graphics = pico_graphics
         geom.font = font
         value_text_scale = LARGE_TEXT_SCALE * ui_scale
@@ -83,13 +75,11 @@ class _Layout:
         pico_graphics.set_font(font)
         self.col_spans = _split(width, _GUTTER_PX * ui_scale)
         self.row_spans = _split(height, _GUTTER_PX * ui_scale)
-        self.margin = _MARGIN_PX * ui_scale
+        self.margin = MARGIN_PX * ui_scale
         geom.column_width = ui_scale
         geom.line_thickness = ui_scale
-        geom.badge_ring_width = _BADGE_RING_PX * ui_scale
-        geom.badge_border_width = _BADGE_BORDER_PX * ui_scale
 
-        ink_rows = font_height - _DESCENDER_ROWS
+        ink_rows = font_height - DESCENDER_ROWS
         self.value_width = pico_graphics.measure_text(_WIDEST_VALUE_TEXT, scale=value_text_scale)
         self.value_height = ink_rows * value_text_scale
         self.range_width = max(
@@ -120,46 +110,6 @@ class _Layout:
 
         geom.graph_columns = max(self.col_spans[0][1], self.col_spans[1][1]) // geom.column_width
         geom.ticks_per_commit = -(-_HISTORY_MS // (tick_period_ms * narrowest))
-
-        self._place_badge(font_height, _BADGE_PADDING_PX * ui_scale, width // 2, height // 2)
-
-    def _place_badge(self, font_height: int, padding: int, x_center: int, y_center: int) -> None:
-        geom = self.geom
-        geom.x_center = x_center
-        geom.y_center = y_center
-        gfx = geom.pico_graphics
-        label_scale = geom.label_text_scale
-        weekday_width = gfx.measure_text(widest_name(gfx, WEEKDAY_NAMES, label_scale), scale=label_scale)
-        date_width = gfx.measure_text(
-            WIDEST_MDAY_TEXT + " " + widest_name(gfx, MONTH_NAMES, label_scale), scale=label_scale
-        )
-        time_width = gfx.measure_text(WIDEST_TIME_TEXT, scale=geom.value_text_scale)
-
-        label_ink_height = self.label_ink_height
-        # Centres the lines' ink plus the date's descenders.
-        block_height = 2 * label_ink_height + self.value_height + 2 * self.margin + _DESCENDER_ROWS * label_scale
-        weekday_y = y_center - block_height // 2
-        time_y = weekday_y + label_ink_height + self.margin
-        date_y = time_y + self.value_height + self.margin
-        # Each line's text is centred in the rectangle its widest text needs; only the date descends.
-        geom.badge_rects = (
-            (x_center - weekday_width // 2, weekday_y, weekday_width, label_ink_height),
-            (x_center - time_width // 2, time_y, time_width, self.value_height),
-            (x_center - date_width // 2, date_y, date_width, font_height * label_scale),
-        )
-        geom.badge_scales = (label_scale, geom.value_text_scale, label_scale)
-
-        # The smallest circle() holding every rectangle plus a 1-px margin, so erasing one never touches the ring.
-        # PicoGraphics' circle(r) fills exactly the pixels with dx * dx + dy * dy < r * (r + 1), for any r >= 1.
-        reach_sq = 0
-        for x, y, w, h in geom.badge_rects:
-            dx = max(x_center - x + 1, x + w - x_center)
-            dy = max(y_center - y + 1, y + h - y_center)
-            reach_sq = max(reach_sq, dx * dx + dy * dy)
-        inner_r = 0
-        while inner_r * (inner_r + 1) <= reach_sq:
-            inner_r += 1
-        geom.badge_r = inner_r + padding + geom.badge_ring_width + geom.badge_border_width
 
     def place_quadrant(self, metric_index: int) -> sensors.QuadrantLayout:
         """Return the layout of the quadrant that shows ``sensors.METRICS[metric_index]``.
@@ -206,7 +156,7 @@ class _Layout:
                 (x, graph_y, width, geom.graph_height),
             ),
             (x, y, width, height),
-            geom,
+            self.badge,
         )
 
         layout = sensors.QuadrantLayout()
@@ -228,20 +178,20 @@ class _Layout:
 
 
 def _check_layout(
-    rects: tuple[tuple[int, int, int, int], ...], bounds: tuple[int, int, int, int], geom: sensors.Geometry
+    rects: tuple[tuple[int, int, int, int], ...], bounds: tuple[int, int, int, int], badge: clock_badge.Geometry
 ) -> None:
-    """Raise ``RuntimeError`` unless ``rects`` lie inside ``bounds``, clear of the badge and of each other.
+    """Raise ``RuntimeError`` unless ``rects`` lie inside ``bounds``, clear of ``badge`` and of each other.
 
     Rectangles are ``(x, y, width, height)``.  Each is erased and redrawn on its own, so an overlap would
     corrupt its neighbour.
     """
     x0, y0, width, height = bounds
     # PicoGraphics' circle() reaches up to half a pixel past its radius.
-    clear_r = geom.badge_r + 1
+    clear_r = badge.radius + 1
     for i in range(len(rects)):
         x, y, w, h = rects[i]
-        dx = max(x - geom.x_center, geom.x_center - (x + w - 1), 0)
-        dy = max(y - geom.y_center, geom.y_center - (y + h - 1), 0)
+        dx = max(x - badge.x_center, badge.x_center - (x + w - 1), 0)
+        dy = max(y - badge.y_center, badge.y_center - (y + h - 1), 0)
         fits = (
             x0 <= x
             and x + w <= x0 + width

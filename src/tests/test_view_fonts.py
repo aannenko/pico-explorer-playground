@@ -9,14 +9,16 @@ import displays.countdown_boot as countdown_boot
 import displays.sensors as sensors
 import displays.sensors_boot as sensors_boot
 from displays.manager import DisplayManager
+from displays.shared import clock_badge, clock_badge_boot
+from displays.shared.clock_badge import ClockBadge
 from scheduling.event import create_event
 from services.countdown_timer import DONE, PAUSED, RUNNING, CountdownTimer
 from services.sample_history import SampleHistory
 
 from _fakes import FakePicoGraphics, add_icon
 
-_SENSORS_FONT = "sensors-font"
-_COUNTDOWN_FONT = "countdown-font"
+# The views that show the clock badge share its font.
+_BADGE_FONT = "badge-font"
 _CALENDAR_FONT = "calendar-font"
 _FOREIGN_FONT = "foreign-font"
 _NOW_SEC = 1_780_000_000
@@ -66,32 +68,31 @@ class _Reader:
         return _READING + ("Stable",)
 
 
-def _build_sensors(panel: _Panel, clock: _Clock) -> sensors.Display:
+def _build_sensors(panel: _Panel, badge_geom: clock_badge.Geometry, badge: ClockBadge) -> sensors.Display:
     geom, quadrant_layouts = sensors_boot.build_layout(
         pico_graphics=panel,
-        font=_SENSORS_FONT,
+        font=_BADGE_FONT,
         font_height=8,
         ui_scale=1,
         tick_period_ms=500,
+        badge=badge_geom,
     )
     reader = _Reader()
     return sensors.Display(
         geometry=geom,
         quadrant_layouts=quadrant_layouts,
-        get_local_time=clock.now,
+        clock_badge=badge,
         history=SampleHistory(reader.read, sensors.encode_reading, capacity=geom.graph_columns, ticks_per_commit=1),
         band_edges=((18.0, 25.0, 29.0), (1000.0, 1013.0, 1025.0), (30.0, 50.0, 70.0), (100.0, 200.0, 350.0)),
     )
 
 
-def _build_countdown(panel: _Panel, timer: CountdownTimer) -> countdown.Display:
+def _build_countdown(
+    panel: _Panel, badge_geom: clock_badge.Geometry, badge: ClockBadge, timer: CountdownTimer
+) -> countdown.Display:
     return countdown.Display(
-        renderer=countdown.Renderer(
-            geometry=countdown_boot.build_geometry(
-                panel, _COUNTDOWN_FONT, 8, 1, countdown.LABELS, countdown_boot.SIDE_TEXTS
-            ),
-            colors=countdown.Colors(background=0, ring=1, primary_text=2, secondary_text=3),
-        ),
+        geometry=countdown_boot.build_geometry(panel, _BADGE_FONT, 8, 1, badge_geom),
+        clock_badge=badge,
         countdown_timer=timer,
     )
 
@@ -119,14 +120,15 @@ def test_every_view_draws_and_measures_text_in_its_own_font(foreign_font_before_
     panel = _Panel()
     clock = _Clock()
     timer = CountdownTimer(get_time=clock.now)
-    panel.font_for = lambda text: _SENSORS_FONT
-    sensors_display = _build_sensors(panel, clock)
-    panel.font_for = lambda text: _COUNTDOWN_FONT
-    countdown_display = _build_countdown(panel, timer)
+    panel.font_for = lambda text: _BADGE_FONT
+    badge_geom = clock_badge_boot.build_geometry(panel, _BADGE_FONT, 8, 1)
+    badge = ClockBadge(badge_geom, clock.now)
+    sensors_display = _build_sensors(panel, badge_geom, badge)
+    countdown_display = _build_countdown(panel, badge_geom, badge, timer)
     panel.font_for = lambda text: _CALENDAR_FONT
     calendar_display = _build_calendar(panel, clock)
     mgr = DisplayManager([sensors_display, countdown_display, calendar_display], tick_period_ms=500)
-    view_fonts = (_SENSORS_FONT, _COUNTDOWN_FONT, _CALENDAR_FONT)
+    view_fonts = (_BADGE_FONT, _BADGE_FONT, _CALENDAR_FONT)
     panel.font_for = lambda text: view_fonts[mgr._current]
 
     def enter(
@@ -169,6 +171,6 @@ def test_every_view_draws_and_measures_text_in_its_own_font(foreign_font_before_
     enter(mgr.previous, _CALENDAR)
     enter(mgr.next, _SENSORS)
 
-    for font in (_SENSORS_FONT, _COUNTDOWN_FONT, _CALENDAR_FONT):
+    for font in (_BADGE_FONT, _CALENDAR_FONT):
         assert any(expected == font for _, expected, _ in panel.text_fonts), font
     assert [op for op in panel.text_fonts if op[1] != op[2]] == []

@@ -1,105 +1,86 @@
 from __future__ import annotations
 
-import math
 from array import array
 
 import pytest
 
 import displays.countdown_boot as countdown_boot
-from _fakes import FakePicoGraphics as FakeDisplay
 from displays import countdown
 from displays.countdown import RING_SEGMENTS
-from displays.countdown_boot import build_geometry
+from displays.shared import clock_badge_boot
+
+from _fakes import FakePicoGraphics, bitmap8_width
 
 
-def test_geometry_sets_expected_dimensions_and_ring_values() -> None:
-    display = FakeDisplay(240, 240)
-    g = build_geometry(display, "bitmap8", 8, 1, ("2 hours",), ("Paused",))
-
-    assert g.width == 240
-    assert g.x_center == 120
-    assert g.y_center == 120
-
-    assert g.outer_circle_r == min(g.x_center, g.y_center) - countdown_boot._RING_OUTER_MARGIN_PX
-    assert g.inner_circle_r == g.outer_circle_r - 8  # min(240,240)//30
+def _geometry(width: int = 240, height: int = 240, scale: int = 1) -> countdown.Geometry:
+    panel = FakePicoGraphics(width, height)
+    return countdown_boot.build_geometry(
+        panel, "bitmap8", 8, scale, clock_badge_boot.build_geometry(panel, "bitmap8", 8, scale)
+    )
 
 
 def test_geometry_sets_exactly_its_declared_fields() -> None:
-    g = build_geometry(FakeDisplay(240, 240), "bitmap8", 8, 1, ("2 hours",), ("Paused",))
-
-    assert vars(g).keys() == countdown.Geometry.__annotations__.keys()
+    assert vars(_geometry()).keys() == countdown.Geometry.__annotations__.keys()
 
 
-def test_geometry_center_rounds_up_for_odd_dimensions() -> None:
-    display = FakeDisplay(241, 239)
-    g = build_geometry(display, "bitmap8", 8, 1, ("2 hours",), ("Paused",))
+@pytest.mark.parametrize("scale, size, outer_r", [(1, 240, 78), (2, 480, 155)])
+def test_the_ring_wraps_the_badge_and_the_texts_sit_a_margin_in_from_the_corners(
+    scale: int, size: int, outer_r: int
+) -> None:
+    geom = _geometry(size, size, scale)
+    badge = clock_badge_boot.build_geometry(FakePicoGraphics(size, size), "bitmap8", 8, scale)
+    margin = 8 * scale
+    text_scale = 3 * scale
+    cell_height = 8 * text_scale
+    # The bottom cells' ink ends a margin above the edge; their descender row lies below it.
+    bottom_y = size - margin - 7 * text_scale
 
-    assert g.x_center == 121
-    assert g.y_center == 120
-
-
-def test_geometry_text_rects_are_even_and_centered() -> None:
-    display = FakeDisplay(240, 240)
-    g = build_geometry(display, "bitmap6", 6, 1, ("2 hours",), ("Paused",))
-
-    assert g.text_scale == 3
-    assert g.text_height == 6 * g.text_scale
-
-    assert g.max_text_center_width % 2 == 0
-    assert g.max_text_above_center_width % 2 == 0
-
-    assert g.text_center_rect_x == (g.width - g.max_text_center_width) // 2
-    assert g.text_above_center_rect_x == (g.width - g.max_text_above_center_width) // 2
-
-    assert 0 <= g.max_text_center_width <= g.width
-    assert 0 <= g.max_text_above_center_width <= g.width
-
-
-def test_scaled_ring_keeps_its_margin_and_partial_erase_on_an_odd_wide_panel() -> None:
-    panel = FakeDisplay(801, 480)
-    geom = build_geometry(panel, "bitmap8", 8, 2, ("2 hours",), ("-00:00:00",))
-    renderer = countdown.Renderer(geom, countdown.Colors(0, 9, 1, 2))
-    renderer.reset()
-    renderer.write_text(countdown.TEXT_BELOW_CENTER, "-00:00:00")
-    renderer.clear_ring_segments(1)
-    renderer.clear_text(countdown.TEXT_BELOW_CENTER)
-
-    assert [args for op, args, _ in panel.calls if op == "circle"] == [(401, 240, 236), (401, 240, 220)]
-    # Overdraw is physical +2/-1, not doubled; copied polygon keeps the original erase coordinates.
-    assert [args[0] for op, args, _ in panel.calls if op == "polygon"] == [
-        ((401, 2), (413, 2), (412, 21), (401, 21))
-    ]
-    x = (801 - panel.measure_text("-00:00:00", 6)) // 2
-    assert ("text", ("-00:00:00", x, 288), {"scale": 6}) in panel.calls
-    # Whole erase chord at dy=120: twice floor(sqrt(220**2-120**2)).
-    assert ("rectangle", (216, 288, 368, 48), {}) in panel.calls
-
-
-def test_ring_refuses_zero_chords_and_text_that_would_overrun_its_erase_box() -> None:
-    def geometry(width, height, center, side):
-        return build_geometry(FakeDisplay(width, height), "bitmap8", 8, 1, (center,), (side,))
-
-    # At height 132 the inner radius equals the side-line offset. One more row gives "A" enough room.
-    with pytest.raises(RuntimeError, match="ring geometry"):
-        geometry(240, 132, "A", "A")
-    assert geometry(240, 133, "A", "A").max_text_above_center_width == 22
-    # The 195px side string would fit the *center* chord, but not its own 184px chord.
-    geometry(240, 240, "W" * 12, "W" * 10)
-    for center, side in (("W" * 13, "A"), ("A", "W" * 11)):
-        with pytest.raises(RuntimeError, match="ring geometry"):
-            geometry(240, 240, center, side)
-    with pytest.raises(RuntimeError, match="ring geometry"):
-        geometry(131072, 240, "A", "A")
+    assert (geom.x_center, geom.y_center, geom.text_scale) == (badge.x_center, badge.y_center, text_scale)
+    assert geom.outer_r == badge.radius + 24 * scale == outer_r
+    label_width = max(bitmap8_width(label, text_scale) for label in countdown.LABELS)
+    status_width = bitmap8_width("Paused", text_scale)
+    elapsed_width = bitmap8_width("00:00:00", text_scale)
+    remaining_width = bitmap8_width("-00:00:00", text_scale)
+    assert geom.label_rect == (margin, margin, label_width, cell_height)
+    assert geom.status_rect == (size - margin - status_width, margin, status_width, cell_height)
+    assert geom.elapsed_rect == (margin, bottom_y, elapsed_width, cell_height)
+    assert geom.remaining_rect == (size - margin - remaining_width, bottom_y, remaining_width, cell_height)
 
 
 @pytest.mark.parametrize(
-    "width, height, coordinate_bound, typecode, item_bytes",
-    [(240, 240, 240, "B", 1), (240, 270, 255, "B", 1), (270, 240, 255, "B", 1),
-     (240, 272, 256, "H", 2), (272, 240, 256, "H", 2), (480, 320, 400, "H", 2)],
-    ids=["default-panel", "tall-byte-limit", "wide-byte-limit", "tall-short-limit", "wide-short-limit", "wide-panel"],
+    "width, height, error",
+    [
+        (240, 235, "corner texts overlap the ring"),
+        (225, 240, "corner texts overlap the ring"),
+        (400, 159, "ring larger than the panel"),
+        (159, 400, "ring larger than the panel"),
+    ],
+    ids=["short", "narrow", "ring-taller", "ring-wider"],
 )
-def test_geometry_storage_boundary_and_binary_initializers_preserve_coordinates(
-    monkeypatch, width: int, height: int, coordinate_bound: int, typecode: str, item_bytes: int
+def test_a_panel_too_small_for_the_ring_or_its_texts_is_refused(width: int, height: int, error: str) -> None:
+    with pytest.raises(RuntimeError, match="countdown geometry: " + error):
+        _geometry(width, height)
+
+
+def test_the_smallest_panels_that_fit_keep_every_text_clear_of_the_ring() -> None:
+    _geometry(240, 236)
+    _geometry(226, 240)
+    # Its centre on row 80, the ring's polygons just reach rows 0 and 160.
+    _geometry(400, 161)
+
+
+def test_vertex_coordinates_past_16_bits_are_refused() -> None:
+    with pytest.raises(RuntimeError, match="16-bit"):
+        _geometry(131072, 240)
+
+
+@pytest.mark.parametrize(
+    "width, height, typecode, item_bytes",
+    [(350, 240, "B", 1), (240, 351, "B", 1), (352, 240, "H", 2), (240, 352, "H", 2)],
+    ids=["wide-byte-limit", "tall-byte-limit", "wide-short-limit", "tall-short-limit"],
+)
+def test_vertices_take_a_byte_each_until_a_coordinate_passes_255(
+    monkeypatch, width: int, height: int, typecode: str, item_bytes: int
 ) -> None:
     initializers = []
 
@@ -109,28 +90,11 @@ def test_geometry_storage_boundary_and_binary_initializers_preserve_coordinates(
 
     monkeypatch.setattr(countdown_boot, "array", make_array)
 
-    geom = build_geometry(FakeDisplay(width, height), "bitmap8", 8, 1, ("2 hours",), ("Paused",))
+    geom = _geometry(width, height)
 
-    assert len(initializers) == 4
-    for code, initializer in initializers:
-        assert code == typecode
-        assert isinstance(initializer, bytes)
-        assert initializer == bytes(120 * item_bytes)
-
-    x_center, y_center = (width + 1) // 2, (height + 1) // 2
-    outer_r = min(x_center, y_center)
-    inner_r = outer_r - 3 - min(width, height) // 30
-    expected = [[], [], [], []]
-    for index in range(120):
-        angle = math.radians(index * 3 - 90)
-        expected[0].append(int(x_center + outer_r * math.cos(angle)))
-        expected[1].append(int(y_center + outer_r * math.sin(angle)))
-        expected[2].append(int(x_center + inner_r * math.cos(angle)))
-        expected[3].append(int(y_center + inner_r * math.sin(angle)))
+    assert initializers == [(typecode, bytes(RING_SEGMENTS * item_bytes))] * 4
     vertices = (geom.x_outer_vertices, geom.y_outer_vertices, geom.x_inner_vertices, geom.y_inner_vertices)
-    for actual, old_coordinates in zip(vertices, expected):
-        assert actual.typecode == typecode
-        assert actual.itemsize == item_bytes
-        assert len(actual) == RING_SEGMENTS == 120
-        assert list(actual) == old_coordinates
-    assert max(max(axis) for axis in vertices) == coordinate_bound
+    assert {(len(axis), axis.typecode) for axis in vertices} == {(RING_SEGMENTS, typecode)}
+    # The rightmost and lowest outer vertices lie 80 px from the centre: the ring's 78 plus the polygons' overdraw.
+    assert max(geom.x_outer_vertices) == geom.x_center + 80
+    assert max(geom.y_outer_vertices) == geom.y_center + 80

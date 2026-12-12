@@ -1,180 +1,435 @@
 from __future__ import annotations
 
+import math
+
 import pytest
 
-from displays.countdown import Colors, Display, DURATIONS_SEC, LABELS, Renderer
-from displays.countdown_boot import SIDE_TEXTS, build_geometry
-from displays.shared.palette import BLACK, ORANGE, WHITE, GRAY
-from displays.countdown import RING_SEGMENTS, TEXT_ABOVE_CENTER, TEXT_BELOW_CENTER, TEXT_CENTER
-from services.countdown_timer import (
-    CountdownTimer,
-    INITIAL,
-    RUNNING,
-    PAUSED,
-    DONE,
-)
+import displays.countdown as countdown
+from displays.countdown import DURATIONS_SEC, Display
+from displays.countdown_boot import build_geometry
+from displays.shared import clock_badge_boot
+from displays.shared.clock_badge import ClockBadge
+from displays.shared.palette import BLACK, DARK_GRAY, GRAY, ORANGE, WHITE
+from services.countdown_timer import DONE, INITIAL, PAUSED, RUNNING, CountdownTimer
 
-from conftest import RecordingRenderer
-from _fakes import FakePicoGraphics, assert_first_frame
+from _fakes import FakePicoGraphics, assert_first_frame, bitmap8_width, circle_pixels, polygon_pixels
+from conftest import utc_epoch
+
+_START_SEC = 1000
+_TOTAL_SEC = 2 * 3600
+# The default 2-hour countdown clears one of the ring's 120 segments a minute.
+_SEGMENT_SEC = _TOTAL_SEC // 120
+_MONDAY_1308 = utc_epoch(2026, 11, 2, 13, 8, 0)
+# How far from a segment boundary a ring pixel may take either side's colour: polygon vertices round by up to half a
+# pixel, and the firmware's spans include both ends.
+_BOUNDARY_TOLERANCE_PX = 1.5
+
+
+class _Rig:
+    """A Countdown view of the default 2-hour countdown on a ``size`` panel at ``scale``, its timer's clock at
+    ``_START_SEC``; a ``font_height`` other than bitmap8's sizes the badge, and so the ring, differently."""
+
+    def __init__(self, size: int = 240, scale: int = 1, font_height: int = 8) -> None:
+        self.gfx = FakePicoGraphics(size, size)
+        self.badge_geom = clock_badge_boot.build_geometry(self.gfx, "bitmap8", font_height, scale)
+        self.geom = build_geometry(self.gfx, "bitmap8", font_height, scale, self.badge_geom)
+        self.now_sec = _START_SEC
+        self.timer = CountdownTimer(get_time=lambda: self.now_sec)
+        self.local_now_sec = _MONDAY_1308
+        self.local_failures: list[Exception] = []
+        self.display = Display(self.geom, ClockBadge(self.badge_geom, self.local_time), self.timer)
+        self.gfx.calls.clear()
+
+    def local_time(self) -> int:
+        if self.local_failures:
+            raise self.local_failures.pop()
+        return self.local_now_sec
+
+    def entered(self) -> _Rig:
+        self.display.initialize()
+        return self
+
+    def started(self, elapsed_sec: int = 0) -> _Rig:
+        self.timer.start()
+        self.now_sec += elapsed_sec
+        return self
+
+    def take_calls(self) -> list[tuple[str, tuple, dict]]:
+        calls = list(self.gfx.calls)
+        self.gfx.calls.clear()
+        return calls
+
+
+def _rig_in(state: int, elapsed_sec: int = 600) -> _Rig:
+    """An entered rig whose countdown was driven to ``state``, ``elapsed_sec`` in unless INITIAL or DONE, with its
+    record cleared."""
+    rig = _Rig().entered()
+    if state != INITIAL:
+        rig.display.on_button_a()
+        rig.now_sec += _TOTAL_SEC if state == DONE else elapsed_sec
+        if state == PAUSED:
+            rig.display.on_button_a()
+        elif state == DONE:
+            rig.timer._tick()
+        rig.display.render()
+    assert rig.timer.state == state
+    rig.gfx.calls.clear()
+    return rig
+
+
+def _painted(calls: list[tuple[str, tuple, dict]]) -> list[tuple]:
+    """Each draw as ``(name, *args, pen)``; a polygon's args are its points."""
+    pen = None
+    painted = []
+    for name, args, _kwargs in calls:
+        if name == "set_pen":
+            pen = args[0]
+        elif name not in ("set_font", "measure_text", "update"):
+            painted.append((name, *args, pen))
+    return painted
+
+
+def _texts(calls: list[tuple[str, tuple, dict]]) -> list[tuple[str, int, int, int]]:
+    """Each text drawn as ``(text, x, y, pen)``."""
+    return [entry[1:] for entry in _painted(calls) if entry[0] == "text"]
+
+
+def _corner_texts(rig: _Rig, calls: list[tuple[str, tuple, dict]]) -> set[tuple[str, int, int, int]]:
+    """The texts drawn in the corner cells, leaving out the badge's."""
+    return {entry for entry in _texts(calls) if entry[2] in (rig.geom.label_rect[1], rig.geom.elapsed_rect[1])}
+
+
+def _updates(calls: list[tuple[str, tuple, dict]]) -> int:
+    return sum(1 for name, _args, _kwargs in calls if name == "update")
+
+
+def _right(text: str) -> int:
+    """Where large ``text`` starts, right-aligned a margin in from the right edge."""
+    return 232 - bitmap8_width(text, 3)
+
+
+class _Raster:
+    """The pens that ``calls`` leave on a ``width`` x ``height`` panel: clears, rectangles, circles and polygons fill
+    as the firmware's do; texts are left out.  ``polygon_pixels`` holds every pixel any polygon painted."""
+
+    def __init__(self, calls: list[tuple[str, tuple, dict]], width: int, height: int) -> None:
+        self.background = None
+        self.pixels: dict[tuple[int, int], int] = {}
+        self.polygon_pixels: set[tuple[int, int]] = set()
+        pen = None
+        for name, args, _kwargs in calls:
+            if name == "set_pen":
+                pen = args[0]
+            elif name == "clear":
+                self.background = pen
+                self.pixels.clear()
+            elif name == "rectangle":
+                x, y, w, h = args
+                self.pixels.update(((col, row), pen) for col in range(x, x + w) for row in range(y, y + h))
+            elif name == "circle":
+                self.pixels.update((pixel, pen) for pixel in circle_pixels(*args))
+            elif name == "polygon":
+                painted = polygon_pixels(args[0], width, height)
+                self.polygon_pixels |= painted
+                self.pixels.update((pixel, pen) for pixel in painted)
+
+    def at(self, pixel: tuple[int, int]) -> int | None:
+        return self.pixels.get(pixel, self.background)
+
+
+def _ring_faults(rig: _Rig, cleared_count: int) -> list[tuple[str, tuple[int, int]]]:
+    """Each badge-ring pixel the panel has lost or any clear has painted, even if repainted since, each ring pixel left
+    in a cleared segment, and each ring pixel lost from an uncleared one, ``cleared_count`` segments having been cleared
+    clockwise from the top."""
+    geom = rig.geom
+    badge = rig.badge_geom
+    x_center, y_center = geom.x_center, geom.y_center
+    raster = _Raster(rig.gfx.calls, *rig.gfx.get_bounds())
+    gray_r = badge.radius - badge.border_width
+    gray = circle_pixels(x_center, y_center, gray_r) - circle_pixels(x_center, y_center, gray_r - badge.ring_width)
+    faults = [("badge ring", pixel) for pixel in sorted(gray) if raster.at(pixel) != DARK_GRAY]
+    faults += [("cleared inside the badge", pixel) for pixel in sorted(
+        raster.polygon_pixels & circle_pixels(x_center, y_center, gray_r)
+    )]
+    cleared_deg = 3 * cleared_count
+    ring = circle_pixels(x_center, y_center, geom.outer_r) - circle_pixels(x_center, y_center, badge.radius)
+    for pixel in sorted(ring):
+        dx = pixel[0] - x_center
+        dy = pixel[1] - y_center
+        angle = math.degrees(math.atan2(dx, -dy)) % 360
+        radius = math.hypot(dx, dy)
+        if min(_px_off(angle, radius, 0), _px_off(angle, radius, cleared_deg)) <= _BOUNDARY_TOLERANCE_PX:
+            continue
+        orange = raster.at(pixel) == ORANGE
+        if orange and angle < cleared_deg:
+            faults.append(("left in a cleared segment", pixel))
+        if not orange and angle > cleared_deg:
+            faults.append(("lost from an uncleared segment", pixel))
+    return faults
+
+
+def _px_off(angle: float, radius: float, boundary_deg: float) -> float:
+    """How far a pixel ``radius`` px from the centre at ``angle`` lies from the boundary ray at ``boundary_deg``."""
+    delta = abs((angle - boundary_deg + 180) % 360 - 180)
+    return radius * math.sin(math.radians(min(delta, 90)))
+
+
+# First frame
 
 
 @pytest.mark.parametrize(
-    "elapsed, digests", [
-        (0, ("bc2abe041f55bb1dbf18", "17c6329faddf63605086", "3e9a889176186bdeb699")),
-        (125, ("e4ba1443c7a880661bb0", "bd58c153172b1e91a7eb", "4d81f0db5a3930d2b3f4")),
-    ], ids=["idle", "running"],
+    "state, digests",
+    [
+        (INITIAL, ("d8e96a435459d6acfd84", "d396c646ef435c155032", "1d196dd7fa79e3fe5106")),
+        # 125 s in: one two-segment clearing polygon.
+        (RUNNING, ("8d4b9044427d47b5b4d0", "ad9dd74b9c4968ae50af", "95490ef3b9c22bfdc851")),
+        (PAUSED, ("09af88a6c73156155da6", "ad9dd74b9c4968ae50af", "f119e3504fac5bbd49f5")),
+        (DONE, ("0cb3e86fb4f0fec0988b", "51cafdf17a785d51e845", "76dab98c0c02b668ca74")),
+    ],
+    ids=["idle", "running", "paused", "done"],
 )
-def test_countdown_first_frame_matches_explorer(elapsed, digests) -> None:
-    panel = FakePicoGraphics()
-    clock = [1000]
-    timer = CountdownTimer(get_time=lambda: clock[0])
-    geometry = build_geometry(panel, "bitmap8", 8, 1, LABELS, SIDE_TEXTS)
-    display = Display(Renderer(geometry, Colors(BLACK, ORANGE, WHITE, GRAY)), timer)
-    if elapsed:
-        timer.start()
-        clock[0] += elapsed  # first entry while already running: includes a two-segment erase polygon
-    panel.calls.clear()
-    display.initialize()
-    assert_first_frame(panel, *digests)
-
-
-class FakeRenderer(RecordingRenderer):
-    """Recording renderer with countdown-specific segment tracking."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.segments_cleared = 0
-
-    def reset(self) -> None:
-        self.calls.append(("reset", (), {}))
-        self.segments_cleared = 0
-
-    def clear_ring_segments(self, count: int) -> None:
-        self.calls.append(("clear_ring_segments", (count,), {}))
-        if count > self.segments_cleared:
-            self.segments_cleared = count
-
-
-def _mk_display(now=1000):
-    """Build a Display + CountdownTimer with shared fakes and a mutable clock."""
-    current_time = [now]
-    get_time = lambda: current_time[0]
-    renderer = FakeRenderer()
-    on_done_calls: list[int] = []
-    on_configure_calls: list[int] = []
-
-    engine = CountdownTimer(
-        on_done=lambda: on_done_calls.append(1),
-        on_configure=lambda: on_configure_calls.append(1),
-        get_time=get_time,
-    )
-
-    display = Display(renderer=renderer, countdown_timer=engine)
-
-    return display, engine, renderer, on_done_calls, on_configure_calls, current_time
-
-
-def _display_in(state: int) -> tuple[Display, CountdownTimer, FakeRenderer, list[int]]:
-    """An entered display with its default 2-hour countdown driven to ``state``, started at 1000 s unless INITIAL,
-    with its renderer's record cleared."""
-    d, engine, renderer, _, _, clock = _mk_display()
-    d.initialize()
+def test_countdown_first_frame_matches_explorer(state: int, digests: tuple[str, str, str]) -> None:
+    rig = _Rig()
     if state != INITIAL:
-        d.on_button_a()  # Start
+        rig.started(_TOTAL_SEC if state == DONE else 125)
     if state == PAUSED:
-        d.on_button_a()  # Pause
+        rig.timer.pause()
     elif state == DONE:
-        clock[0] += engine.total_sec
-        engine._tick()
-        d.render()
-    assert engine.state == state
-    renderer.calls.clear()
-    renderer.update_calls = 0
-    return d, engine, renderer, clock
+        rig.timer._tick()
+    rig.display.initialize()
+    assert_first_frame(rig.gfx, *digests)
 
 
-# ── initialize / deinitialize ──────────────────────────────────────────
+@pytest.mark.parametrize(
+    "state, corners",
+    [
+        (INITIAL, {("2 hours", 8, 8, WHITE)}),
+        (RUNNING, {("2 hours", 8, 8, WHITE), ("00:10:00", 8, 211, GRAY),
+                   ("-01:50:00", _right("-01:50:00"), 211, WHITE)}),
+        (PAUSED, {("2 hours", 8, 8, WHITE), ("Paused", _right("Paused"), 8, GRAY), ("00:10:00", 8, 211, GRAY),
+                  ("-01:50:00", _right("-01:50:00"), 211, WHITE)}),
+        (DONE, {("2 hours", 8, 8, WHITE), ("Done!", _right("Done!"), 8, GRAY), ("02:00:00", 8, 211, GRAY),
+                ("-00:00:00", _right("-00:00:00"), 211, WHITE)}),
+    ],
+    ids=["idle", "running", "paused", "done"],
+)
+def test_entering_shows_the_state_in_the_corners_around_the_ring_and_badge(state: int, corners: set) -> None:
+    rig = _Rig()
+    if state != INITIAL:
+        rig.started(_TOTAL_SEC if state == DONE else 600)
+    if state == PAUSED:
+        rig.timer.pause()
+    elif state == DONE:
+        rig.timer._tick()
+
+    rig.display.initialize()
+
+    calls = rig.take_calls()
+    assert calls[0] == ("set_font", ("bitmap8",), {})
+    assert _corner_texts(rig, calls) == corners
+    assert [entry[0] for entry in _texts(calls) if entry not in corners] == ["Mon", "13:08", "2 Nov"]
+    rings = [entry for entry in _painted(calls) if entry[0] == "circle" and entry[-1] == ORANGE]
+    assert rings == ([] if state == DONE else [("circle", 120, 120, 78, ORANGE)])
+    assert _updates(calls) == 1 and calls[-1][0] == "update"
 
 
-def test_initialize_shows_idle_screen_with_default_label() -> None:
-    d, engine, renderer, *_ = _mk_display()
-    d.initialize()
+def test_initialize_is_idempotent_and_reentry_repaints_everything() -> None:
+    rig = _Rig().entered()
+    first = rig.take_calls()
 
-    assert d._active is True
-    assert engine.state == INITIAL
-    assert ("reset", (), {}) in renderer.calls
-    assert ("write_text", (TEXT_CENTER, "2 hours"), {}) in renderer.calls
-    assert renderer.update_calls >= 1
+    rig.display.initialize()
+    assert rig.gfx.calls == []
 
-
-def test_initialize_is_idempotent() -> None:
-    d, *_ = _mk_display()
-    d.initialize()
-    calls_after_first = len(d._renderer.calls)
-
-    d.initialize()
-    assert len(d._renderer.calls) == calls_after_first
+    rig.display.deinitialize()
+    rig.display.deinitialize()
+    rig.display.initialize()
+    assert rig.take_calls() == first
 
 
-def test_deinitialize_deactivates_the_display_idempotently() -> None:
-    d, *_ = _mk_display()
-    d.initialize()
-
-    d.deinitialize()
-    assert d._active is False
-
-    d.deinitialize()
-    assert d._active is False
+# Ring pixels
 
 
-# ── button B: cycle duration ───────────────────────────────────────────
+# Badge radii 54, 49, 62, 72, 107 and 161.
+_RING_SIZES = [(240, 1, 8), (240, 1, 6), (320, 1, 11), (320, 1, 14), (480, 2, 8), (720, 3, 8)]
+_RING_SIZE_IDS = ["explorer", "radius-49", "radius-62", "radius-72", "scale-2", "scale-3"]
+
+
+@pytest.mark.parametrize("size, scale, font_height", _RING_SIZES, ids=_RING_SIZE_IDS)
+def test_clearing_segments_one_by_one_spares_the_badge_ring_and_leaves_no_ring_behind(
+    size: int, scale: int, font_height: int
+) -> None:
+    rig = _Rig(size, scale, font_height).entered()
+    rig.display.on_button_a()
+
+    for cleared_count in range(1, 120):
+        rig.now_sec += _SEGMENT_SEC
+        rig.display.render()
+        if cleared_count in (1, 37, 60, 119):
+            assert _ring_faults(rig, cleared_count) == [], cleared_count
+
+    rig.now_sec += _SEGMENT_SEC
+    rig.timer._tick()
+    rig.display.render()
+    assert rig.timer.state == DONE
+    assert _ring_faults(rig, 120) == []
+
+
+@pytest.mark.parametrize("size, scale, font_height", _RING_SIZES, ids=_RING_SIZE_IDS)
+@pytest.mark.parametrize("entry_count", [61, 119])
+@pytest.mark.parametrize("entered_mid_run", [True, False], ids=["entry", "jump"])
+def test_catching_up_mid_run_clears_in_bounded_polygons_and_then_drains_on(
+    size: int, scale: int, font_height: int, entry_count: int, entered_mid_run: bool
+) -> None:
+    rig = _Rig(size, scale, font_height)
+    if entered_mid_run:
+        rig.started(entry_count * _SEGMENT_SEC).entered()
+    else:
+        rig.entered().display.on_button_a()
+        rig.now_sec += entry_count * _SEGMENT_SEC
+        rig.display.render()
+
+    polygons = [entry[1] for entry in _painted(rig.gfx.calls) if entry[0] == "polygon"]
+    assert sum(len(points) // 2 - 1 for points in polygons) == entry_count
+    assert max(len(points) for points in polygons) <= 62
+    assert _ring_faults(rig, entry_count) == []
+
+    for cleared_count in range(entry_count + 1, 120):
+        rig.now_sec += _SEGMENT_SEC
+        rig.display.render()
+    assert _ring_faults(rig, 119) == []
+
+
+@pytest.mark.parametrize(
+    "elapsed_sec, elapsed_text, remaining_text, polygon_sizes",
+    [(600, "00:10:00", "-01:50:00", [22]), (3661, "01:01:01", "-00:58:59", [62, 62, 4])],
+)
+def test_render_while_running_shows_the_times_and_drains_the_ring(
+    elapsed_sec: int, elapsed_text: str, remaining_text: str, polygon_sizes: list[int]
+) -> None:
+    rig = _rig_in(RUNNING, elapsed_sec=0)
+    rig.now_sec += elapsed_sec
+
+    rig.display.render()
+
+    calls = rig.take_calls()
+    assert _corner_texts(rig, calls) == {
+        (elapsed_text, 8, 211, GRAY), (remaining_text, _right(remaining_text), 211, WHITE)
+    }
+    assert [len(entry[1]) for entry in _painted(calls) if entry[0] == "polygon"] == polygon_sizes
+    assert "clear" not in [name for name, _args, _kwargs in calls]
+    assert _updates(calls) == 1
+
+
+def test_a_clock_stepping_back_regrows_the_ring() -> None:
+    rig = _rig_in(RUNNING, elapsed_sec=3600)
+    rig.now_sec -= 1800
+
+    rig.display.render()
+
+    assert ("clear", (), {}) in rig.gfx.calls
+    assert _ring_faults(rig, 30) == []
+    assert ("00:30:00", 8, 211, GRAY) in _corner_texts(rig, rig.gfx.calls)
+
+
+def test_a_clock_stepping_back_past_the_start_shows_a_full_ring_and_no_time_elapsed() -> None:
+    rig = _rig_in(RUNNING, elapsed_sec=600)
+    rig.now_sec -= 1200
+
+    rig.display.render()
+
+    assert _ring_faults(rig, 0) == []
+    assert _corner_texts(rig, rig.gfx.calls) >= {
+        ("00:00:00", 8, 211, GRAY), ("-02:00:00", _right("-02:00:00"), 211, WHITE)
+    }
+
+
+# Done
+
+
+def _drain_in_one_tick(rig: _Rig) -> None:
+    rig.started().entered()
+    rig.now_sec += _TOTAL_SEC - 1
+    rig.display.render()
+    rig.now_sec += 1
+    rig.display.render()
+
+
+def _enter_after_the_end_before_the_tick(rig: _Rig) -> None:
+    rig.started(_TOTAL_SEC).entered()
+
+
+def _pause_and_resume_after_the_end_before_the_tick(rig: _Rig) -> None:
+    rig.started().entered()
+    rig.now_sec += _TOTAL_SEC
+    rig.display.on_button_a()
+    rig.display.on_button_a()
+
+
+@pytest.mark.parametrize(
+    "reach_the_end",
+    [_drain_in_one_tick, _enter_after_the_end_before_the_tick, _pause_and_resume_after_the_end_before_the_tick],
+    ids=["same-tick", "entry", "pause-resume"],
+)
+def test_done_shows_without_a_ring_however_the_end_is_reached(reach_the_end) -> None:
+    rig = _Rig()
+    reach_the_end(rig)
+    assert rig.timer.state == RUNNING
+    assert _ring_faults(rig, 119) == []
+
+    rig.timer._tick()
+    rig.display.render()
+
+    assert rig.timer.state == DONE
+    assert ("Done!", _right("Done!"), 8, GRAY) in _texts(rig.gfx.calls)
+    assert _ring_faults(rig, 120) == []
+    assert ORANGE not in _Raster(rig.gfx.calls, 240, 240).pixels.values()
+
+
+# Buttons
+
+
+def test_button_a_starts_pauses_and_resumes_without_repainting() -> None:
+    rig = _rig_in(INITIAL)
+
+    rig.display.on_button_a()
+    calls = rig.take_calls()
+    assert rig.timer.state == RUNNING
+    assert _corner_texts(rig, calls) == {("00:00:00", 8, 211, GRAY), ("-02:00:00", _right("-02:00:00"), 211, WHITE)}
+
+    rig.now_sec += 90
+    rig.display.on_button_a()
+    calls = rig.take_calls()
+    assert rig.timer.state == PAUSED
+    assert _corner_texts(rig, calls) == {("Paused", _right("Paused"), 8, GRAY), ("00:01:30", 8, 211, GRAY),
+                                         ("-01:58:30", _right("-01:58:30"), 211, WHITE)}
+
+    rig.now_sec += 600
+    rig.display.on_button_a()
+    calls = rig.take_calls()
+    assert rig.timer.state == RUNNING
+    assert _texts(calls) == []
+    assert ("rectangle", *rig.geom.status_rect, BLACK) in _painted(calls)
+    assert all(name != "clear" for name, _args, _kwargs in calls)
+    assert _updates(calls) == 1
 
 
 @pytest.mark.parametrize(
     "press_count, label, total_sec",
     [(1, "4 hours", 4 * 3600), (3, "5 min", 5 * 60), (len(DURATIONS_SEC), "2 hours", 2 * 3600)],
 )
-def test_on_button_b_cycles_the_duration_in_idle_wrapping_after_the_last(
+def test_button_b_cycles_the_duration_in_idle_wrapping_after_the_last(
     press_count: int, label: str, total_sec: int
 ) -> None:
-    d, engine, renderer, _ = _display_in(INITIAL)
+    rig = _rig_in(INITIAL)
 
     for _ in range(press_count):
-        d.on_button_b()
+        rig.display.on_button_b()
 
-    assert engine.label == label
-    assert engine.total_sec == total_sec
-    assert renderer.calls[-1] == ("write_text", (TEXT_CENTER, label), {})
-    assert renderer.update_calls == press_count
-
-
-# ── button A: start countdown ─────────────────────────────────────────
-
-
-def test_on_button_a_starts_countdown() -> None:
-    d, engine, renderer, *_, clock = _mk_display()
-    d.initialize()
-    renderer.calls.clear()
-    renderer.update_calls = 0
-
-    d.on_button_a()
-
-    assert engine.state == RUNNING
-    assert ("reset", (), {}) in renderer.calls
-    assert ("write_text", (TEXT_CENTER, "2 hours"), {}) in renderer.calls
-    assert renderer.update_calls >= 1
-
-
-def test_on_button_a_pauses_in_running() -> None:
-    d, engine, renderer, _ = _display_in(RUNNING)
-
-    d.on_button_a()
-
-    assert engine.state == PAUSED
-    assert ("write_text", (TEXT_ABOVE_CENTER, "Paused"), {}) in renderer.calls
-
-
-# ── reset to idle ─────────────────────────────────────────────────────
+    calls = rig.take_calls()
+    assert (rig.timer.label, rig.timer.total_sec) == (label, total_sec)
+    assert _texts(calls)[-1] == (label, 8, 8, WHITE)
+    assert _updates(calls) == press_count
+    assert all(name != "clear" for name, _args, _kwargs in calls)
 
 
 @pytest.mark.parametrize(
@@ -182,205 +437,152 @@ def test_on_button_a_pauses_in_running() -> None:
     [(RUNNING, "b"), (PAUSED, "b"), (DONE, "b"), (DONE, "a")],
     ids=["b-running", "b-paused", "b-done", "a-done"],
 )
-def test_button_resets_a_started_countdown_to_the_idle_screen(state: int, button: str) -> None:
-    d, engine, renderer, _ = _display_in(state)
+def test_button_resets_a_started_countdown_to_a_full_ring_and_its_label(state: int, button: str) -> None:
+    rig = _rig_in(state)
 
-    getattr(d, f"on_button_{button}")()
+    getattr(rig.display, f"on_button_{button}")()
 
-    assert engine.state == INITIAL
-    assert ("reset", (), {}) in renderer.calls
-    assert ("write_text", (TEXT_CENTER, "2 hours"), {}) in renderer.calls
-
-
-# ── render() ───────────────────────────────────────────────────────────
+    assert rig.timer.state == INITIAL
+    assert _corner_texts(rig, rig.gfx.calls) == {("2 hours", 8, 8, WHITE)}
+    assert _ring_faults(rig, 0) == []
+    assert _updates(rig.gfx.calls) == 1
 
 
-# The 2-hour countdown clears one of the ring's 120 segments a minute.
+# Render
+
+
+@pytest.mark.parametrize("state", [INITIAL, RUNNING, PAUSED, DONE], ids=["idle", "running", "paused", "done"])
+def test_a_render_with_nothing_changed_formats_draws_and_pushes_nothing(monkeypatch, state: int) -> None:
+    rig = _rig_in(state)
+
+    def unexpected(sec: int) -> str:
+        pytest.fail("formatted a time that hadn't changed")
+
+    monkeypatch.setattr(countdown, "_format_hms", unexpected)
+    rig.display.render()
+
+    assert rig.gfx.calls == []
+
+
+def test_a_minute_boundary_redraws_only_the_badge_time(fake_ticks) -> None:
+    fake_ticks[0] = 0
+    rig = _rig_in(PAUSED)
+
+    fake_ticks[0] = 60_000
+    rig.local_now_sec += 60
+    rig.display.render()
+
+    assert _texts(rig.gfx.calls) == [("13:09", 90, 109, WHITE)]
+    assert _updates(rig.gfx.calls) == 1
+
+
+def _fail_once(target, name: str, monkeypatch, calls_before: int = 0) -> None:
+    """Make ``target``'s ``name`` raise ``MemoryError`` on its call after the next ``calls_before``, and only then."""
+    original = getattr(target, name)
+    calls = [0]
+
+    def failing(*args, **kwargs):
+        calls[0] += 1
+        if calls[0] == calls_before + 1:
+            raise MemoryError
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, failing)
+
+
+def _frame(calls: list[tuple[str, tuple, dict]]) -> list[tuple[str, tuple, dict]]:
+    """The calls from the last screen clear on."""
+    return calls[len(calls) - 1 - calls[::-1].index(("clear", (), {})):]
+
+
+def _cut_short_render(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered().display.on_button_a()
+    rig.now_sec += 600
+    _fail_once(countdown, "_format_hms", monkeypatch)
+    with pytest.raises(MemoryError):
+        rig.display.render()
+    return _Rig().started(600)
+
+
+def _cut_short_done_repaint(rig: _Rig, monkeypatch) -> _Rig:
+    rig.started(_TOTAL_SEC).entered()
+    rig.timer._tick()
+    rig.local_failures.append(MemoryError())
+    with pytest.raises(MemoryError):
+        rig.display.render()
+    fresh = _Rig().started(_TOTAL_SEC)
+    fresh.timer._tick()
+    return fresh
+
+
+def _cut_short_catch_up_then_reset(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered().display.on_button_a()
+    rig.now_sec += 61 * _SEGMENT_SEC
+    _fail_once(rig.gfx, "polygon", monkeypatch, calls_before=1)
+    with pytest.raises(MemoryError):
+        rig.display.render()
+    rig.display.on_button_b()
+    return _Rig()
+
+
+def _cut_short_regrowth(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered().display.on_button_a()
+    rig.now_sec += 3600
+    rig.display.render()
+    rig.now_sec -= 1800
+    _fail_once(rig.gfx, "polygon", monkeypatch)
+    with pytest.raises(MemoryError):
+        rig.display.render()
+    return _Rig().started(1800)
+
+
+def _next_preset(rig: _Rig) -> _Rig:
+    rig.display.on_button_b()
+    return rig
+
+
+def _cut_short_preset_text(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered()
+    _fail_once(rig.gfx, "text", monkeypatch)
+    with pytest.raises(MemoryError):
+        rig.display.on_button_b()
+    return _next_preset(_Rig())
+
+
+def _cut_short_preset_push(rig: _Rig, monkeypatch) -> _Rig:
+    rig.entered()
+    _fail_once(rig.gfx, "update", monkeypatch)
+    with pytest.raises(MemoryError):
+        rig.display.on_button_b()
+    return _next_preset(_Rig())
+
+
 @pytest.mark.parametrize(
-    "elapsed_sec, elapsed_text, remaining_text, cleared_segment_count",
-    [(600, "00:10:00", "-01:50:00", 10), (3661, "01:01:01", "-00:58:59", 61)],
+    "cut_short",
+    [_cut_short_render, _cut_short_done_repaint, _cut_short_regrowth, _cut_short_catch_up_then_reset,
+     _cut_short_preset_text, _cut_short_preset_push],
+    ids=["time-format", "badge-clock-in-done-repaint", "regrowth-polygon", "catch-up-polygon-then-reset",
+         "preset-text", "preset-push"],
 )
-def test_render_while_running_shows_the_time_and_drains_the_ring(
-    elapsed_sec: int, elapsed_text: str, remaining_text: str, cleared_segment_count: int
-) -> None:
-    d, _, renderer, clock = _display_in(RUNNING)
-    clock[0] += elapsed_sec
+def test_a_frame_cut_short_by_an_exception_is_redrawn_whole_by_the_next_render(cut_short, monkeypatch) -> None:
+    rig = _Rig()
+    fresh = cut_short(rig, monkeypatch)
 
-    d.render()
+    rig.display.render()
+    fresh.display.initialize()
 
-    assert ("write_text", (TEXT_ABOVE_CENTER, elapsed_text), {}) in renderer.calls
-    assert ("write_text", (TEXT_BELOW_CENTER, remaining_text), {}) in renderer.calls
-    assert ("clear_ring_segments", (cleared_segment_count,), {}) in renderer.calls
-    assert renderer.update_calls == 1
+    assert _frame(rig.gfx.calls) == _frame(fresh.gfx.calls)
+    assert rig.gfx.calls[-1] == ("update", (), {})
 
 
-def test_update_display_does_nothing_in_idle() -> None:
-    d, engine, renderer, *_ = _mk_display()
-    d.initialize()
-    renderer.calls.clear()
-    renderer.update_calls = 0
+def test_reentering_restores_the_progress_made_while_away() -> None:
+    rig = _rig_in(RUNNING, elapsed_sec=0)
+    rig.display.deinitialize()
+    rig.now_sec += 600
+    rig.gfx.calls.clear()
 
-    d._update_display()
+    rig.display.initialize()
 
-    time_writes = [c for c in renderer.calls if c[0] == "write_text"]
-    assert time_writes == []
-    assert renderer.update_calls == 0
+    assert _ring_faults(rig, 10) == []
+    assert ("00:10:00", 8, 211, GRAY) in _texts(rig.gfx.calls)
 
-
-def test_render_detects_done_state() -> None:
-    d, engine, renderer, clock = _display_in(RUNNING)
-    clock[0] += engine.total_sec
-    engine._tick()  # Engine transitions to DONE
-
-    d.render()
-
-    assert ("write_text", (TEXT_CENTER, engine.label), {}) in renderer.calls
-    assert ("write_text", (TEXT_ABOVE_CENTER, "Done!"), {}) in renderer.calls
-    assert ("write_text", (TEXT_BELOW_CENTER, "-00:00:00"), {}) in renderer.calls
-    assert ("clear_ring_segments", (RING_SEGMENTS,), {}) in renderer.calls
-
-
-# ── pause / resume ────────────────────────────────────────────────────
-
-
-def test_resume_restores_ring_and_time() -> None:
-    d, engine, renderer, *_, clock = _mk_display()
-    d.initialize()
-    d.on_button_a()
-
-    clock[0] = 1060  # 60s elapsed
-    d.on_button_a()  # Pause
-
-    clock[0] = 2000
-    renderer.calls.clear()
-    renderer.update_calls = 0
-    d.on_button_a()  # Resume
-
-    assert engine.state == RUNNING
-    # Ring progress restored: 60 * 120 // 7200 = 1 segment
-    assert ("clear_ring_segments", (1,), {}) in renderer.calls
-    assert renderer.update_calls >= 1
-
-
-# ── survive display switch ────────────────────────────────────────────
-
-
-def test_countdown_survives_display_switch() -> None:
-    """Start countdown → deinitialize → time passes → initialize → state restored."""
-    d, engine, renderer, *_, clock = _mk_display()
-    d.initialize()
-    d.on_button_a()  # Start 2-hour countdown
-
-    assert engine.state == RUNNING
-
-    # Switch away
-    d.deinitialize()
-    assert d._active is False
-    assert engine.state == RUNNING  # Engine still running!
-
-    # Time passes (600 seconds = 10 minutes)
-    clock[0] = 1000 + 600
-    renderer.calls.clear()
-    renderer.update_calls = 0
-
-    # Switch back
-    d.initialize()
-
-    assert d._active is True
-    assert engine.state == RUNNING
-
-    # Ring segments should be recalculated: 600 * 120 // 7200 = 10
-    assert renderer.segments_cleared == 10
-    assert ("clear_ring_segments", (10,), {}) in renderer.calls
-    assert ("write_text", (TEXT_CENTER, "2 hours"), {}) in renderer.calls
-    assert renderer.update_calls >= 1
-
-
-def test_done_fires_while_away() -> None:
-    """Engine done fires while display is deinitialized — on_done callback fires."""
-    d, engine, renderer, on_done_calls, _, clock = _mk_display()
-    d.initialize()
-    d.on_button_a()  # Start
-    d.deinitialize()  # Switch away
-
-    # Engine done fires
-    clock[0] += engine.total_sec
-    engine._tick()
-    assert engine.state == DONE
-    assert len(on_done_calls) == 1
-
-    # Come back — display should show "Done!"
-    renderer.calls.clear()
-    d.initialize()
-    assert ("write_text", (TEXT_CENTER, engine.label), {}) in renderer.calls
-    assert ("write_text", (TEXT_ABOVE_CENTER, "Done!"), {}) in renderer.calls
-    assert ("write_text", (TEXT_BELOW_CENTER, "-00:00:00"), {}) in renderer.calls
-    assert ("clear_ring_segments", (RING_SEGMENTS,), {}) in renderer.calls
-
-
-def test_paused_survives_display_switch() -> None:
-    d, engine, renderer, *_, clock = _mk_display()
-    d.initialize()
-    d.on_button_a()  # Start
-
-    clock[0] = 1060  # 60s elapsed
-    d.on_button_a()  # Pause
-    d.deinitialize()  # Switch away
-
-    assert engine.state == PAUSED
-
-    renderer.calls.clear()
-    d.initialize()  # Come back
-
-    # Ring progress restored: 60 * 120 // 7200 = 1 segment
-    assert renderer.segments_cleared == 1
-    assert ("clear_ring_segments", (1,), {}) in renderer.calls
-    assert ("write_text", (TEXT_ABOVE_CENTER, "Paused"), {}) in renderer.calls
-    # Remaining time shown
-    remaining_writes = [c for c in renderer.calls if c[0] == "write_text" and c[1][0] == TEXT_BELOW_CENTER]
-    assert len(remaining_writes) == 1
-    assert remaining_writes[0][1][1].startswith("-")
-
-
-def test_resume_after_display_switch_updates_screen() -> None:
-    """Bug repro: start → pause → switch away → come back → resume → display must update."""
-    d, engine, renderer, *_, clock = _mk_display()
-    d.initialize()
-
-    # Pick 5 min timer
-    for _ in range(3):
-        d.on_button_b()  # cycle: 4h → 8h → 5min
-
-    d.on_button_a()  # Start 5-min countdown
-    assert engine.state == RUNNING
-
-    clock[0] = 1060  # 60s elapsed
-    d.on_button_a()  # Pause
-    assert engine.state == PAUSED
-
-    d.deinitialize()  # Switch away
-    assert engine.state == PAUSED
-
-    d.initialize()  # Come back — shows paused state
-    assert engine.state == PAUSED
-
-    # Resume
-    renderer.calls.clear()
-    renderer.update_calls = 0
-    clock[0] = 2000  # time advanced while on pause screen
-    d.on_button_a()  # Resume
-
-    assert engine.state == RUNNING
-
-    # Elapsed time should be rendered (60s elapsed before pause)
-    elapsed_writes = [c for c in renderer.calls if c[0] == "write_text" and c[1][0] == TEXT_ABOVE_CENTER]
-    assert len(elapsed_writes) >= 1
-    assert elapsed_writes[-1][1][1] == "00:01:00"
-
-    # Remaining time should be rendered
-    remaining_writes = [c for c in renderer.calls if c[0] == "write_text" and c[1][0] == TEXT_BELOW_CENTER]
-    assert len(remaining_writes) >= 1
-    assert remaining_writes[-1][1][1] == "-00:04:00"
-
-    # Display must have been updated
-    assert renderer.update_calls >= 1

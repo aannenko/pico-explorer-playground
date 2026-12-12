@@ -24,6 +24,7 @@ BOOT_ONLY_MODULE_NAMES = (
     "displays.countdown_boot",
     "displays.sensors_boot",
     "displays.calendar_boot",
+    "displays.shared.clock_badge_boot",
     "displays.shared.header_boot",
 )
 
@@ -366,31 +367,6 @@ def app_module(monkeypatch):
         sys.modules.pop("app", None)
         if previous is not None:
             sys.modules["app"] = previous
-
-
-class RecordingRenderer:
-    """Generic call-recording renderer for display tests.
-
-    Unknown methods are auto-recorded as ``(name, args, kwargs)`` in
-    ``self.calls``. ``update()`` is explicit and increments
-    ``self.update_calls``.
-    """
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, tuple, dict]] = []
-        self.update_calls = 0
-
-    def update(self) -> None:
-        self.update_calls += 1
-
-    def __getattr__(self, name: str):
-        if name.startswith("_"):
-            raise AttributeError(name)
-
-        def recorder(*args, **kwargs) -> None:
-            self.calls.append((name, args, kwargs))
-
-        return recorder
 
 
 # DST test constants, used by test_time_service.

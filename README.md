@@ -12,7 +12,7 @@ These 240 × 240 previews use the app's drawing code and sample data.
 
 | Sensors | Countdown timer | Agenda calendar |
 | :---: | :---: | :---: |
-| ![Temperature, pressure, humidity, and gas resistance with 24-hour graphs around a central clock](images/sensors.png) | ![A running 15-minute timer with elapsed time above the preset, remaining time below, and a partially drained ring](images/countdown.png) | ![A timeline of pollen, waste pickups, and weather alerts, with progress bars for events already underway](images/calendar.png) |
+| ![Temperature, pressure, humidity, and gas resistance with 24-hour graphs around a central clock](images/sensors.png) | ![A running 15-minute timer: its preset top left, elapsed and remaining time along the bottom, and a partially drained ring around the clock](images/countdown.png) | ![A timeline of pollen, waste pickups, and weather alerts, with progress bars for events already underway](images/calendar.png) |
 
 ## Layout
 

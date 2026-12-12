@@ -52,6 +52,19 @@ class _Pin:
         self.irq_handler = handler
 
 
+def _sensors_display(app_module, panel: FakePicoGraphics, scale: int, tick_scheduler: TickScheduler):
+    """The app's Sensors view of ``panel`` at ``scale``, around its own clock badge."""
+    badge_geometry = app_module.clock_badge_boot.build_geometry(
+        panel, config_defaults.FONT, config_defaults.FONT_HEIGHT_PX, scale
+    )
+    return app_module._build_sensors_display(
+        *app_module._build_sensors_layout(panel, scale, tick_scheduler.tick_period_ms, badge_geometry),
+        app_module.clock_badge.ClockBadge(badge_geometry, _Clock().now),
+        tick_scheduler,
+        _Reader(),
+    )
+
+
 def _install_hardware_and_network_stand_ins(app_module, monkeypatch) -> None:
     """Stand in for the sensor, pins, WiFi, NTP and clock, leaving the services' own boot code to run."""
     now = _Clock().now()
@@ -145,9 +158,7 @@ def test_sensors_display_composes_from_config_and_samples_on_the_scheduler(app_m
     tick_scheduler = TickScheduler(schedule=lambda callback, arg: callback(arg), timer_factory=timer_factory)
     panel = FakePicoGraphics()
 
-    display = app_module._build_sensors_display(
-        *app_module._build_sensors_layout(panel, 1, tick_scheduler.tick_period_ms), tick_scheduler, _Reader(), _Clock()
-    )
+    display = _sensors_display(app_module, panel, 1, tick_scheduler)
     display.initialize()
     assert icons.ICON_THERMO_ORANGE in blits
     assert ("text", ("26.0", 8, 54), {"scale": 3}) in panel.calls
@@ -189,6 +200,18 @@ def test_a_sensors_layout_error_stops_composition_before_the_sensor_starts(app_m
         app_module.build_app(FakePicoGraphics(), unexpected)
 
 
+def test_a_panel_too_small_for_the_countdown_stops_composition_before_any_hardware_or_network(
+    app_module, monkeypatch
+) -> None:
+    def unexpected(*args, **kwargs):
+        pytest.fail("A Countdown layout error reached sensor, hardware or network setup")
+
+    for name in ("PimoroniBME690", "WifiClient", "NetworkService", "ExplorerBuzzer", "Pin"):
+        monkeypatch.setattr(app_module, name, unexpected)
+    with pytest.raises(RuntimeError, match="countdown geometry"):
+        app_module.build_app(FakePicoGraphics(240, 220), unexpected)
+
+
 def test_one_configured_scale_reaches_every_view_and_stream_cap(app_module, monkeypatch) -> None:
     monkeypatch.setattr(config_defaults, "UI_SCALE", 2)
     monkeypatch.setattr(config_defaults, "TEXT_SCALE", 99, raising=False)  # ignored old override
@@ -211,17 +234,24 @@ def test_one_configured_scale_reaches_every_view_and_stream_cap(app_module, monk
 
     panel.calls.clear()
     app.display_manager.next()
-    assert ("circle", (401, 271, 267), {}) in panel.calls
-    assert ("text", ("2 hours", (801 - panel.measure_text("2 hours", 6)) // 2, 246), {"scale": 6}) in panel.calls
+    # The badge's radius is 107 px at scale 2.
+    assert ("circle", (400, 270, 107 + 48), {}) in panel.calls
+    assert ("text", ("2 hours", 16, 16), {"scale": 6}) in panel.calls
     panel.calls.clear()
     app.display_manager.next()
     assert ("text", ("13:08", 0, 0), {"scale": 6}) in panel.calls
     assert ("rectangle", (114, 54, 4, 487), {}) in panel.calls
 
 
-def test_released_boot_modules_stay_unloaded_and_unreachable_while_the_views_run(app_module, monkeypatch) -> None:
+def test_released_boot_modules_stay_unloaded_and_unreachable_while_the_views_run(
+    app_module, monkeypatch, fake_ticks
+) -> None:
     _install_hardware_and_network_stand_ins(app_module, monkeypatch)
-    app = app_module.build_app(FakePicoGraphics(), lambda f, arg: f(arg))
+    start_local = _Clock().now()
+    # Local time keeps pace with the fake ticks, so the badge draws new minutes once the boot modules are gone.
+    monkeypatch.setattr(app_module.TimeService, "now", lambda self: start_local + fake_ticks[0] // 1000)
+    panel = FakePicoGraphics()
+    app = app_module.build_app(panel, lambda f, arg: f(arg))
     boot_modules = [sys.modules[name] for name in BOOT_ONLY_MODULE_NAMES]
     package_attrs = []
     for name in BOOT_ONLY_MODULE_NAMES:
@@ -251,6 +281,7 @@ def test_released_boot_modules_stay_unloaded_and_unreachable_while_the_views_run
     assert _paths_to(lambda obj: isinstance(obj, sensors.QuadrantLayout), roots) == []
     # Importing one again would run it afresh, config without its merged defaults.
     import_attempts: list[str] = []
+    panel.calls.clear()
     with monkeypatch.context() as import_guard:
         for name in BOOT_ONLY_MODULE_NAMES:
             import_guard.setitem(sys.modules, name, None)
@@ -259,11 +290,13 @@ def test_released_boot_modules_stay_unloaded_and_unreachable_while_the_views_run
         for _ in range(3):
             manager.next()
             for _ in range(2):
+                fake_ticks[0] += 60_000
                 manager.tick()
             manager.on_button_a_ref(0)
             manager.on_button_b_ref(0)
     # Views such as the calendar catch a failing import, so a raise alone doesn't fail the test.
     assert import_attempts == []
+    assert "13:10" in [args[0] for op, args, _kwargs in panel.calls if op == "text"]
 
 
 def test_every_boot_module_is_released_and_only_composition_imports_one() -> None:
@@ -296,8 +329,7 @@ def test_scaled_history_keeps_widest_graph_but_commits_on_narrowest_cadence(app_
     factory, timers = make_timer_factory()
     scheduler = TickScheduler(schedule=lambda callback, arg: callback(arg), timer_factory=factory)
     # 801-6 = 398 + 397: 199 and 198 complete two-pixel columns.
-    layout = app_module._build_sensors_layout(FakePicoGraphics(801, 480), 2, scheduler.tick_period_ms)
-    display = app_module._build_sensors_display(*layout, scheduler, _Reader(), _Clock())
+    display = _sensors_display(app_module, FakePicoGraphics(801, 480), 2, scheduler)
     history = display._history
     assert [len(metric) for metric in history.samples] == [199] * 4
     assert history.commit_count == 1

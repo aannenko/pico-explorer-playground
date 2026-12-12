@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import struct
 
 from displays.shared import icons_p4
 
@@ -64,6 +65,34 @@ def circle_pixels(x_center: int, y_center: int, radius: int) -> set[tuple[int, i
     return pixels
 
 
+def _f32(value: float) -> float:
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def polygon_pixels(points, width: int, height: int) -> set[tuple[int, int]]:
+    """The pixels ``PicoGraphics.polygon()`` fills on a ``width`` x ``height`` panel, ported from pimoroni-pico
+    v1.29.0-2's ``pico_graphics.cpp`` with its float32 edge crossings.
+
+    Fails an assertion past the firmware's 64 crossings per row, which would overrun its buffer.
+    """
+    pixels: set[tuple[int, int]] = set()
+    count = len(points)
+    rows = [point[1] for point in points]
+    for y in range(max(min(rows), 0), min(max(rows), height - 1) + 1):
+        nodes = []
+        for i in range(count):
+            start_x, start_y = points[i]
+            end_x, end_y = points[(i + 1) % count]
+            if start_y <= y < end_y or end_y <= y < start_y:
+                fraction = _f32(_f32(y - start_y) / _f32(end_y - start_y))
+                nodes.append(int(_f32(_f32(start_x) + _f32(fraction * _f32(end_x - start_x)))))
+        assert len(nodes) <= 64
+        nodes.sort()
+        for i in range(0, len(nodes), 2):
+            pixels.update((x, y) for x in range(max(nodes[i], 0), min(nodes[i + 1], width - 1) + 1))
+    return pixels
+
+
 class FakePicoGraphics:
     """In-memory ``PicoGraphics`` substitute that records every draw call.
 
@@ -110,7 +139,7 @@ class FakePicoGraphics:
         self.calls.append(("circle", (x, y, r), {}))
 
     def polygon(self, points) -> None:
-        # The Ring renderer reuses its single-segment vertex list.
+        # The countdown reuses its single-segment points list.
         self.calls.append(("polygon", (tuple(points),), {}))
 
     def line(self, x1: int, y1: int, x2: int, y2: int) -> None:
@@ -128,7 +157,7 @@ class FakePicoGraphics:
 
 
 def assert_first_frame(gfx: FakePicoGraphics, text: str, shapes: str, order: str) -> None:
-    """Compare the first paint to a capture from 2fbcfdcfd263aa7584bff15c6f0d1e0e36564b7e.
+    """Compare the first paint to a capture.
 
     Switches of pen/font alone don't paint; instead, attach the effective pen and font to their
     draws. Check text, primitives and global ordering separately to localize a changed frame.
