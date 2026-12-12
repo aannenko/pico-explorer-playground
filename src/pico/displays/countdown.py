@@ -155,9 +155,8 @@ class Display(_Display):
         timer = self._countdown_timer
         state = timer.state
         total_sec = timer.total_sec
-        # Read once, so the times shown add up; clamped, as the clock can step back past the start, and a countdown
-        # past its end stays RUNNING until the timer's next tick.
-        elapsed_sec = min(max(timer.elapsed_sec, 0), total_sec)
+        # Read once, so the times shown add up.
+        elapsed_sec = timer.elapsed_sec
         label = timer.label
         if (
             not self._repaint_due

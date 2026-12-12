@@ -9,27 +9,29 @@ RUNNING = const(1)
 PAUSED = const(2)
 DONE = const(3)
 
+_MS_PER_SEC = const(1000)
+
 
 class CountdownTimer:
-    """Pausable countdown with a label, measured in seconds."""
+    """Pausable countdown with a label, set in seconds and timed by ``time.ticks_ms()``, so setting the clock, as an
+    NTP sync does, never moves it."""
 
     def __init__(
         self,
         on_done=lambda: None,  # () -> None
         on_configure=lambda: None,  # () -> None
-        get_time=time.time,  # () -> int
+        get_ticks_ms=time.ticks_ms,  # () -> int
         tick_scheduler: TickScheduler | None = None,
     ) -> None:
         self._on_done_action = on_done
         self._on_configure_action = on_configure
-        self._get_time = get_time
+        self._get_ticks_ms = get_ticks_ms
 
         self._state = INITIAL
         self._label = ""
         self._total_sec = 0
-        self._start_timestamp = 0
-        self._end_timestamp = 0
-        self._remaining_sec = 0
+        self._end_ms = 0
+        self._remaining_ms = 0
 
         if tick_scheduler is not None:
             tick_scheduler.register(self._tick)
@@ -49,33 +51,26 @@ class CountdownTimer:
 
     @property
     def elapsed_sec(self) -> int:
-        """Seconds counted down so far, excluding pauses."""
-        if self._state == RUNNING:
-            return self._get_time() - self._start_timestamp
-        if self._state == PAUSED:
-            return self._total_sec - self._remaining_sec
-        if self._state == DONE:
+        """Whole seconds counted down so far, pauses excluded, from 0 up to ``total_sec``."""
+        state = self._state
+        if state == RUNNING:
+            remaining_ms = time.ticks_diff(self._end_ms, self._get_ticks_ms())
+            return (self._total_sec * _MS_PER_SEC - max(remaining_ms, 0)) // _MS_PER_SEC
+        if state == PAUSED:
+            return (self._total_sec * _MS_PER_SEC - self._remaining_ms) // _MS_PER_SEC
+        if state == DONE:
             return self._total_sec
         return 0
 
-    @property
-    def remaining_sec(self) -> int:
-        """Seconds left while running or paused, else 0."""
-        if self._state == RUNNING:
-            return max(0, self._end_timestamp - self._get_time())
-        if self._state == PAUSED:
-            return self._remaining_sec
-        return 0
-
     def configure(self, label: str, total_sec: int) -> None:
-        """Set up a new countdown, discarding any progress."""
+        """Set up a new countdown, discarding any progress.
+
+        ``total_sec`` must stay under 149 hours: ``time.ticks_add`` takes intervals below 2**29 ms only.
+        """
         self._on_configure_action()
         self._state = INITIAL
         self._label = label
         self._total_sec = total_sec
-        self._start_timestamp = 0
-        self._end_timestamp = 0
-        self._remaining_sec = 0
 
     def start(self) -> None:
         """Begin counting down from ``total_sec``.
@@ -84,26 +79,26 @@ class CountdownTimer:
         """
         if self._state != INITIAL or self._total_sec <= 0:
             return
-        now = self._get_time()
-        self._start_timestamp = now
-        self._end_timestamp = now + self._total_sec
+        self._end_ms = time.ticks_add(self._get_ticks_ms(), self._total_sec * _MS_PER_SEC)
         self._state = RUNNING
 
     def pause(self) -> None:
-        """Freeze a running countdown, keeping the time left."""
+        """Freeze a running countdown, keeping the time left to the millisecond; one at or past its end finishes
+        instead, as its next tick would."""
         if self._state != RUNNING:
             return
-        self._remaining_sec = max(0, self._end_timestamp - self._get_time())
-        self._state = PAUSED
+        remaining_ms = time.ticks_diff(self._end_ms, self._get_ticks_ms())
+        if remaining_ms <= 0:
+            self._finish()
+        else:
+            self._remaining_ms = remaining_ms
+            self._state = PAUSED
 
     def resume(self) -> None:
         """Continue a paused countdown where it left off."""
         if self._state != PAUSED:
             return
-        now = self._get_time()
-        elapsed = self._total_sec - self._remaining_sec
-        self._start_timestamp = now - elapsed
-        self._end_timestamp = now + self._remaining_sec
+        self._end_ms = time.ticks_add(self._get_ticks_ms(), self._remaining_ms)
         self._state = RUNNING
 
     def reset(self) -> None:
@@ -111,6 +106,9 @@ class CountdownTimer:
         self.configure(self._label, self._total_sec)
 
     def _tick(self) -> None:
-        if self._state == RUNNING and self._get_time() >= self._end_timestamp:
-            self._state = DONE
-            self._on_done_action()
+        if self._state == RUNNING and time.ticks_diff(self._end_ms, self._get_ticks_ms()) <= 0:
+            self._finish()
+
+    def _finish(self) -> None:
+        self._state = DONE
+        self._on_done_action()

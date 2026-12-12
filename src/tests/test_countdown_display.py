@@ -43,7 +43,7 @@ class _Rig:
             self.badge_geom.radius = badge_radius
         self.geom = build_geometry(self.gfx, scale, self.badge_geom)
         self.now_sec = _START_SEC
-        self.timer = CountdownTimer(get_time=lambda: self.now_sec)
+        self.timer = CountdownTimer(get_ticks_ms=lambda: self.now_sec * 1000)
         self.local_now_sec = _MONDAY_1308
         self.local_failures: list[Exception] = []
         self.display = Display(self.geom, ClockBadge(self.badge_geom, self.local_time), self.timer)
@@ -353,29 +353,6 @@ def test_render_while_running_shows_the_times_and_drains_the_ring(
     assert _updates(calls) == 1
 
 
-def test_a_clock_stepping_back_regrows_the_ring() -> None:
-    rig = _rig_in(RUNNING, elapsed_sec=3600)
-    rig.now_sec -= 1800
-
-    rig.display.render()
-
-    assert ("clear", (), {}) in rig.gfx.calls
-    assert _ring_faults(rig, 30) == []
-    assert ("00:30:00", 8, 211, GRAY) in _corner_texts(rig, rig.gfx.calls)
-
-
-def test_a_clock_stepping_back_past_the_start_shows_a_full_ring_and_no_time_elapsed() -> None:
-    rig = _rig_in(RUNNING, elapsed_sec=600)
-    rig.now_sec -= 1200
-
-    rig.display.render()
-
-    assert _ring_faults(rig, 0) == []
-    assert _corner_texts(rig, rig.gfx.calls) >= {
-        ("00:00:00", 8, 211, GRAY), ("-02:00:00", _right("-02:00:00"), 211, WHITE)
-    }
-
-
 # Done
 
 
@@ -391,17 +368,8 @@ def _enter_after_the_end_before_the_tick(rig: _Rig) -> None:
     rig.started(_TOTAL_SEC).entered()
 
 
-def _pause_and_resume_after_the_end_before_the_tick(rig: _Rig) -> None:
-    rig.started().entered()
-    rig.now_sec += _TOTAL_SEC
-    rig.display.on_button_a()
-    rig.display.on_button_a()
-
-
 @pytest.mark.parametrize(
-    "reach_the_end",
-    [_drain_in_one_tick, _enter_after_the_end_before_the_tick, _pause_and_resume_after_the_end_before_the_tick],
-    ids=["same-tick", "entry", "pause-resume"],
+    "reach_the_end", [_drain_in_one_tick, _enter_after_the_end_before_the_tick], ids=["same-tick", "entry"]
 )
 def test_done_shows_without_a_ring_however_the_end_is_reached(reach_the_end) -> None:
     rig = _Rig()
@@ -411,6 +379,18 @@ def test_done_shows_without_a_ring_however_the_end_is_reached(reach_the_end) -> 
 
     rig.timer._tick()
     rig.display.render()
+
+    assert rig.timer.state == DONE
+    assert ("Done!", _right("Done!"), 8, GRAY) in _texts(rig.gfx.calls)
+    assert _ring_faults(rig, 120) == []
+    assert ORANGE not in _Raster(rig.gfx.calls, 240, 240).pixels.values()
+
+
+def test_button_a_at_the_end_before_the_tick_shows_done_without_a_ring() -> None:
+    rig = _Rig().started().entered()
+    rig.now_sec += _TOTAL_SEC
+
+    rig.display.on_button_a()
 
     assert rig.timer.state == DONE
     assert ("Done!", _right("Done!"), 8, GRAY) in _texts(rig.gfx.calls)
@@ -558,15 +538,15 @@ def _cut_short_catch_up_then_reset(rig: _Rig, monkeypatch) -> _Rig:
     return _Rig()
 
 
-def _cut_short_regrowth(rig: _Rig, monkeypatch) -> _Rig:
+def _cut_short_reset_repaint(rig: _Rig, monkeypatch) -> _Rig:
     rig.entered().display.on_button_a()
     rig.now_sec += 3600
     rig.display.render()
-    rig.now_sec -= 1800
-    _fail_once(rig.gfx, "polygon", monkeypatch)
+    # The first text a repaint draws is the badge's, after the screen and the ring.
+    _fail_once(rig.gfx, "text", monkeypatch)
     with pytest.raises(MemoryError):
-        rig.display.render()
-    return _Rig().started(1800)
+        rig.display.on_button_b()
+    return _Rig()
 
 
 def _next_preset(rig: _Rig) -> _Rig:
@@ -592,9 +572,9 @@ def _cut_short_preset_push(rig: _Rig, monkeypatch) -> _Rig:
 
 @pytest.mark.parametrize(
     "cut_short",
-    [_cut_short_render, _cut_short_done_repaint, _cut_short_regrowth, _cut_short_catch_up_then_reset,
+    [_cut_short_render, _cut_short_done_repaint, _cut_short_reset_repaint, _cut_short_catch_up_then_reset,
      _cut_short_preset_text, _cut_short_preset_push],
-    ids=["time-format", "badge-clock-in-done-repaint", "regrowth-polygon", "catch-up-polygon-then-reset",
+    ids=["time-format", "badge-clock-in-done-repaint", "reset-repaint-badge-text", "catch-up-polygon-then-reset",
          "preset-text", "preset-push"],
 )
 def test_a_frame_cut_short_by_an_exception_is_redrawn_whole_by_the_next_render(cut_short, monkeypatch) -> None:

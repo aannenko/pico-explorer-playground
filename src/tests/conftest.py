@@ -334,14 +334,24 @@ def wrapping_ticks(monkeypatch):
 
     The ticks period is ``TICKS_PERIOD_MS``, and ``ticks_add`` raises
     ``OverflowError`` for a delta of half that or more (``extmod/modtime.c``).
+    ``ticks_diff`` and ``ticks_add`` raise ``ValueError`` for a ticks value
+    beyond a small int, as plain ``+`` on ticks values can make: the firmware
+    would misread it.
     """
     ticks = [0]
     half_ms = TICKS_PERIOD_MS // 2
 
+    def check_small_int(ticks_ms: int) -> None:
+        if not -TICKS_PERIOD_MS <= ticks_ms < TICKS_PERIOD_MS:
+            raise ValueError("ticks value beyond a small int: %d" % ticks_ms)
+
     def ticks_diff(end_ms: int, start_ms: int) -> int:
+        check_small_int(end_ms)
+        check_small_int(start_ms)
         return (end_ms - start_ms + half_ms) % TICKS_PERIOD_MS - half_ms
 
     def ticks_add(start_ms: int, delta_ms: int) -> int:
+        check_small_int(start_ms)
         if not -half_ms < delta_ms < half_ms:
             raise OverflowError("ticks interval overflow")
         return (start_ms + delta_ms) % TICKS_PERIOD_MS
