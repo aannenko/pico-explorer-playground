@@ -25,6 +25,7 @@ from displays.shared.palette import (
     WHITE,
 )
 from displays.shared import _icons_data, clock_badge, clock_badge_boot, icons_p4
+from displays.shared.typography import FONT
 from displays.status import StatusDisplay
 from hardware.explorer import (
     BUTTON_A_PIN,
@@ -139,8 +140,6 @@ def _build_sensors_layout(
 ) -> tuple[sensors.Geometry, tuple[sensors.QuadrantLayout, ...]]:
     return sensors_boot.build_layout(
         pico_graphics=pico_graphics,
-        font=config.FONT,
-        font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
         tick_period_ms=tick_period_ms,
         badge=badge_geometry,
@@ -185,8 +184,6 @@ def _build_calendar_geometry(pico_graphics: PicoGraphics, ui_scale: int) -> cale
     types = _calendar_stream_types()
     return calendar_boot.build_geometry(
         pico_graphics=pico_graphics,
-        font=config.FONT,
-        font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
         glyph_width=max(icons_p4.icon_width(glyph) for glyph, _ in types),
         glyph_height=max(icons_p4.icon_height(glyph) for glyph, _ in types),
@@ -241,10 +238,10 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
     ui_scale = config.UI_SCALE
     if type(ui_scale) is not int or ui_scale < 1:
         raise RuntimeError("config.UI_SCALE must be a positive integer")
+    # Before StatusDisplay and the layouts, which measure text in the selected font.
+    pico_graphics.set_font(FONT)
     status_display = StatusDisplay(
         pico_graphics=pico_graphics,
-        font=config.FONT,
-        font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
         background=BLACK,
         foreground=WHITE,
@@ -255,16 +252,9 @@ def build_app(pico_graphics: PicoGraphics, schedule) -> App:  # schedule: (callb
     # Fail fast, before the network boot.
     _validate_sensor_bands_or_halt(status_display)
     calendar_geometry = _build_calendar_geometry(pico_graphics, ui_scale)
-    badge_geometry = clock_badge_boot.build_geometry(
-        pico_graphics=pico_graphics,
-        font=config.FONT,
-        font_height=config.FONT_HEIGHT_PX,
-        ui_scale=ui_scale,
-    )
+    badge_geometry = clock_badge_boot.build_geometry(pico_graphics=pico_graphics, ui_scale=ui_scale)
     countdown_geometry = countdown_boot.build_geometry(
         pico_graphics=pico_graphics,
-        font=config.FONT,
-        font_height=config.FONT_HEIGHT_PX,
         ui_scale=ui_scale,
         badge=badge_geometry,
     )

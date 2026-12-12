@@ -57,7 +57,6 @@ class Geometry:
     pico_graphics: PicoGraphics
     width: int
     height: int
-    font: str
     header_text_scale: int
     label_text_scale: int
     date_x: int
@@ -166,7 +165,6 @@ class Display(_Display):
 
         geom = self._geom
         gfx = self._gfx
-        gfx.set_font(geom.font)
         gfx.set_pen(BLACK)
         gfx.clear()
         self._draw_header(now_local, source_failed)

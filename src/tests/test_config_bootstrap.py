@@ -122,11 +122,13 @@ def test_unknown_user_key_emits_warning(workspace, capsys) -> None:
     assert "ignoring unknown key" in out
 
 
-def test_retired_text_scale_warns_and_does_not_set_ui_scale(workspace, capsys) -> None:
-    workspace.write_user("TEXT_SCALE = 9\n")
+def test_retired_keys_warn_and_change_no_setting(workspace, capsys) -> None:
+    workspace.write_user('TEXT_SCALE = 9\nFONT = "bitmap6"\nFONT_HEIGHT_PX = 6\n')
     cfg = config_bootstrap.apply_overrides("config_defaults", _USER_NAME)
     assert type(cfg.UI_SCALE) is int and cfg.UI_SCALE == 1
-    assert "ignoring unknown key 'TEXT_SCALE'" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    for key in ("TEXT_SCALE", "FONT", "FONT_HEIGHT_PX"):
+        assert f"ignoring unknown key '{key}'" in out
 
 
 def test_uppercase_callable_and_module_aliases_are_not_treated_as_settings(

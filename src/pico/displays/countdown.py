@@ -43,7 +43,6 @@ class Geometry:
     ``countdown_boot.build_geometry`` builds it."""
 
     pico_graphics: PicoGraphics
-    font: str
     x_center: int
     y_center: int
     # The ring's outer edge; its inner edge is the badge's.
@@ -77,7 +76,7 @@ class Display(_Display):
     """Countdown view: a preset-duration timer shown as a ring draining around the clock badge, with the preset, the
     state and the time elapsed and remaining in the corners.
 
-    ``clock_badge`` must be built on the badge geometry ``geometry`` was built around, in the view's font.
+    ``clock_badge`` must be built on the badge geometry ``geometry`` was built around.
     """
 
     def __init__(self, geometry: Geometry, clock_badge: ClockBadge, countdown_timer: CountdownTimer) -> None:
@@ -202,11 +201,10 @@ class Display(_Display):
         return drew
 
     def _repaint(self, target: int) -> None:
-        """Select the view's font, clear the screen, paint the ring with its first ``target`` segments cleared, or no
-        ring at ``RING_SEGMENTS``, then the badge, and make the corner cells redraw on their next write."""
+        """Clear the screen, paint the ring with its first ``target`` segments cleared, or no ring at
+        ``RING_SEGMENTS``, then the badge, and make the corner cells redraw on their next write."""
         gfx = self._gfx
         geom = self._geom
-        gfx.set_font(geom.font)
         gfx.set_pen(BLACK)
         gfx.clear()
         if target < RING_SEGMENTS:

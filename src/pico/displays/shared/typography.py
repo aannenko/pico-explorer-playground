@@ -1,7 +1,10 @@
-"""The views' shared text metrics: their two text sizes, as bitmap font scales, and their margin, all at a UI scale
-of 1, and the font's descender rows."""
+"""The views' one font and its metrics, and their shared text sizes, as bitmap font scales, and margin, all at a UI
+scale of 1."""
 
 from micropython import const
+
+FONT = "bitmap8"
+FONT_HEIGHT_PX = const(8)
 
 LARGE_TEXT_SCALE = const(3)
 SMALL_TEXT_SCALE = const(2)

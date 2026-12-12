@@ -14,8 +14,6 @@ src/pico/config.py`` (or copy only the keys you want to override —
 from micropython import const
 
 
-FONT = "bitmap8"
-FONT_HEIGHT_PX = const(8)
 # Whole-UI multiplier. Use 1 for the Explorer's 240x240 bitmap8 layout; larger panels may fit 2 or more.
 UI_SCALE = const(1)
 

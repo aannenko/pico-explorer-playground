@@ -14,8 +14,8 @@ class Display:
     changed before returning: the press restarts the view's redraw cadence, so
     the next scheduled render is a full period away.
 
-    A view must select its font before it draws or measures text:
-    PicoGraphics keeps one selected font, which every view shares.
+    A view must never select a font: every layout measures, and every view draws, in typography's ``FONT``, which
+    composition selects once for the panel they all share.
     """
 
     refresh_period_ms = 1000  # 0 renders every scheduler tick

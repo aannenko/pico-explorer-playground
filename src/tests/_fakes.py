@@ -5,6 +5,7 @@ import json
 import struct
 
 from displays.shared import icons_p4
+from displays.shared.typography import FONT
 
 
 # bitmap8 advance widths for printable ASCII, index = ``ord(c) - 32``.  Read off
@@ -160,10 +161,12 @@ def assert_first_frame(gfx: FakePicoGraphics, text: str, shapes: str, order: str
     """Compare the first paint to a capture.
 
     Switches of pen/font alone don't paint; instead, attach the effective pen and font to their
-    draws. Check text, primitives and global ordering separately to localize a changed frame.
+    draws, starting from ``FONT``, which composition selects before any view draws. Check text,
+    primitives and global ordering separately to localize a changed frame.
     The digests are the first 80 bits of SHA-256 of compact ASCII JSON for each section.
     """
-    pen = font = None
+    pen = None
+    font = FONT
     paint = []
     for op, args, kwargs in gfx.calls:
         if op == "set_pen":

@@ -210,7 +210,6 @@ class Geometry:
     """
 
     pico_graphics: PicoGraphics
-    font: str
     value_text_scale: int
     label_text_scale: int
     icon_scale: int
@@ -459,7 +458,7 @@ class Display(_Display):
     date and time badge.
 
     ``geometry`` and ``quadrant_layouts`` are as ``sensors_boot.build_layout`` returns them; the view keeps none of
-    the layouts.  ``clock_badge`` must be built on the badge geometry the layout was given, in the view's font.
+    the layouts.  ``clock_badge`` must be built on the badge geometry the layout was given.
     ``history`` must encode its readings with ``encode_reading``.  ``band_edges`` holds each metric's three ascending
     band edges, in reading order.  Raises ``ValueError`` if ``history`` holds fewer than ``geometry.graph_columns``
     samples per metric.
@@ -489,7 +488,6 @@ class Display(_Display):
             return
         self._active = True
         gfx = self._gfx
-        gfx.set_font(self._geom.font)
         gfx.set_pen(BLACK)
         gfx.clear()
         for quadrant in self._quadrants:

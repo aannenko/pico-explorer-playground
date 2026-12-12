@@ -27,12 +27,14 @@ _BOUNDARY_TOLERANCE_PX = 1.5
 
 class _Rig:
     """A Countdown view of the default 2-hour countdown on a ``size`` panel at ``scale``, its timer's clock at
-    ``_START_SEC``; a ``font_height`` other than bitmap8's sizes the badge, and so the ring, differently."""
+    ``_START_SEC``; a ``badge_radius`` above the badge's own widens the badge, and so the ring."""
 
-    def __init__(self, size: int = 240, scale: int = 1, font_height: int = 8) -> None:
+    def __init__(self, size: int = 240, scale: int = 1, badge_radius: int | None = None) -> None:
         self.gfx = FakePicoGraphics(size, size)
-        self.badge_geom = clock_badge_boot.build_geometry(self.gfx, "bitmap8", font_height, scale)
-        self.geom = build_geometry(self.gfx, "bitmap8", font_height, scale, self.badge_geom)
+        self.badge_geom = clock_badge_boot.build_geometry(self.gfx, scale)
+        if badge_radius is not None:
+            self.badge_geom.radius = badge_radius
+        self.geom = build_geometry(self.gfx, scale, self.badge_geom)
         self.now_sec = _START_SEC
         self.timer = CountdownTimer(get_time=lambda: self.now_sec)
         self.local_now_sec = _MONDAY_1308
@@ -84,7 +86,7 @@ def _painted(calls: list[tuple[str, tuple, dict]]) -> list[tuple]:
     for name, args, _kwargs in calls:
         if name == "set_pen":
             pen = args[0]
-        elif name not in ("set_font", "measure_text", "update"):
+        elif name not in ("measure_text", "update"):
             painted.append((name, *args, pen))
     return painted
 
@@ -225,7 +227,7 @@ def test_entering_shows_the_state_in_the_corners_around_the_ring_and_badge(state
     rig.display.initialize()
 
     calls = rig.take_calls()
-    assert calls[0] == ("set_font", ("bitmap8",), {})
+    assert calls[:2] == [("set_pen", (BLACK,), {}), ("clear", (), {})]
     assert _corner_texts(rig, calls) == corners
     assert [entry[0] for entry in _texts(calls) if entry not in corners] == ["Mon", "13:08", "2 Nov"]
     rings = [entry for entry in _painted(calls) if entry[0] == "circle" and entry[-1] == ORANGE]
@@ -249,16 +251,16 @@ def test_initialize_is_idempotent_and_reentry_repaints_everything() -> None:
 # Ring pixels
 
 
-# Badge radii 54, 49, 62, 72, 107 and 161.
-_RING_SIZES = [(240, 1, 8), (240, 1, 6), (320, 1, 11), (320, 1, 14), (480, 2, 8), (720, 3, 8)]
-_RING_SIZE_IDS = ["explorer", "radius-49", "radius-62", "radius-72", "scale-2", "scale-3"]
+# Badge radii 54, 55, 62, 72, 107 and 161.
+_RING_SIZES = [(240, 1, None), (240, 1, 55), (320, 1, 62), (320, 1, 72), (480, 2, None), (720, 3, None)]
+_RING_SIZE_IDS = ["explorer", "radius-55", "radius-62", "radius-72", "scale-2", "scale-3"]
 
 
-@pytest.mark.parametrize("size, scale, font_height", _RING_SIZES, ids=_RING_SIZE_IDS)
+@pytest.mark.parametrize("size, scale, badge_radius", _RING_SIZES, ids=_RING_SIZE_IDS)
 def test_clearing_segments_one_by_one_spares_the_badge_ring_and_leaves_no_ring_behind(
-    size: int, scale: int, font_height: int
+    size: int, scale: int, badge_radius: int | None
 ) -> None:
-    rig = _Rig(size, scale, font_height).entered()
+    rig = _Rig(size, scale, badge_radius).entered()
     rig.display.on_button_a()
 
     for cleared_count in range(1, 120):
@@ -274,13 +276,13 @@ def test_clearing_segments_one_by_one_spares_the_badge_ring_and_leaves_no_ring_b
     assert _ring_faults(rig, 120) == []
 
 
-@pytest.mark.parametrize("size, scale, font_height", _RING_SIZES, ids=_RING_SIZE_IDS)
+@pytest.mark.parametrize("size, scale, badge_radius", _RING_SIZES, ids=_RING_SIZE_IDS)
 @pytest.mark.parametrize("entry_count", [61, 119])
 @pytest.mark.parametrize("entered_mid_run", [True, False], ids=["entry", "jump"])
 def test_catching_up_mid_run_clears_in_bounded_polygons_and_then_drains_on(
-    size: int, scale: int, font_height: int, entry_count: int, entered_mid_run: bool
+    size: int, scale: int, badge_radius: int | None, entry_count: int, entered_mid_run: bool
 ) -> None:
-    rig = _Rig(size, scale, font_height)
+    rig = _Rig(size, scale, badge_radius)
     if entered_mid_run:
         rig.started(entry_count * _SEGMENT_SEC).entered()
     else:

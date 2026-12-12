@@ -25,7 +25,7 @@ class _Clock:
 def _badge(now: int = _MONDAY_1308) -> tuple[ClockBadge, FakePicoGraphics, _Clock]:
     gfx = FakePicoGraphics()
     clock = _Clock(now)
-    badge = ClockBadge(clock_badge_boot.build_geometry(gfx, "bitmap8", 8, 1), clock.now)
+    badge = ClockBadge(clock_badge_boot.build_geometry(gfx, 1), clock.now)
     gfx.calls.clear()
     return badge, gfx, clock
 
@@ -49,7 +49,7 @@ def test_format_badge() -> None:
 
 
 def test_geometry_matches_the_approved_design() -> None:
-    geom = clock_badge_boot.build_geometry(FakePicoGraphics(), "bitmap8", 8, 1)
+    geom = clock_badge_boot.build_geometry(FakePicoGraphics(), 1)
     assert vars(geom).keys() == clock_badge.Geometry.__annotations__.keys()
     assert (geom.x_center, geom.y_center, geom.radius, geom.ring_width, geom.border_width) == (120, 120, 54, 2, 2)
     assert geom.cell_rects == ((105, 87, 30, 14), (89, 109, 63, 21), (91, 138, 58, 16))
@@ -57,7 +57,7 @@ def test_geometry_matches_the_approved_design() -> None:
 
 
 def test_cell_rects_stay_inside_the_ring_with_five_pixels_to_spare() -> None:
-    geom = clock_badge_boot.build_geometry(FakePicoGraphics(), "bitmap8", 8, 1)
+    geom = clock_badge_boot.build_geometry(FakePicoGraphics(), 1)
     inner_r = geom.radius - geom.border_width - geom.ring_width
 
     def margin_pixels(rect: tuple[int, int, int, int]) -> set[tuple[int, int]]:

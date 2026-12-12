@@ -101,8 +101,8 @@ def _history(
 def _layout(
     gfx: FakePicoGraphics, scale: int = 1
 ) -> tuple[sensors.Geometry, tuple[sensors.QuadrantLayout, ...]]:
-    badge_geom = clock_badge_boot.build_geometry(gfx, "bitmap8", 8, scale)
-    return sensors_boot.build_layout(gfx, "bitmap8", 8, scale, 500, badge_geom)
+    badge_geom = clock_badge_boot.build_geometry(gfx, scale)
+    return sensors_boot.build_layout(gfx, scale, 500, badge_geom)
 
 
 class _Rig:
@@ -120,8 +120,8 @@ class _Rig:
         scale: int = 1,
     ) -> None:
         self.gfx = FakePicoGraphics(*size)
-        self.badge_geom = clock_badge_boot.build_geometry(self.gfx, "bitmap8", 8, scale)
-        self.geom, quadrant_layouts = sensors_boot.build_layout(self.gfx, "bitmap8", 8, scale, 500, self.badge_geom)
+        self.badge_geom = clock_badge_boot.build_geometry(self.gfx, scale)
+        self.geom, quadrant_layouts = sensors_boot.build_layout(self.gfx, scale, 500, self.badge_geom)
         self.reader = _Reader(reading)
         self.history = _history(self.reader, temp, press, hum, gas, capacity=self.geom.graph_columns)
         self.reader.reading = reading
@@ -463,7 +463,6 @@ def test_first_frame_paints_fields_then_the_badge_ring_and_pushes_once() -> None
     rig = _Rig()
     rig.display.initialize()
 
-    assert rig.gfx.calls[0] == ("set_font", ("bitmap8",), {})
     draws = _draws(rig.gfx)
     assert draws[0] == ("clear", (), BLACK)
     fields = [(x, y, w, h) for x, y, w, h, pen in _rects(rig.gfx) if (x, y, w, h) in _QUADRANTS]
@@ -781,8 +780,8 @@ def test_a_full_history_fed_by_the_reader_backfills_its_newest_gas_sample() -> N
 
 def test_a_history_shorter_than_a_graph_is_refused() -> None:
     gfx = FakePicoGraphics()
-    badge_geom = clock_badge_boot.build_geometry(gfx, "bitmap8", 8, 1)
-    geom, quadrant_layouts = sensors_boot.build_layout(gfx, "bitmap8", 8, 1, 500, badge_geom)
+    badge_geom = clock_badge_boot.build_geometry(gfx, 1)
+    geom, quadrant_layouts = sensors_boot.build_layout(gfx, 1, 500, badge_geom)
     history = SampleHistory(_Reader(_READING).read, sensors.encode_reading, capacity=118, ticks_per_commit=1)
     with pytest.raises(ValueError, match="fewer samples than a graph has columns"):
         sensors.Display(geom, quadrant_layouts, ClockBadge(badge_geom, lambda: 0), history, _BANDS)

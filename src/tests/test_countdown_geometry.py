@@ -15,7 +15,7 @@ from _fakes import FakePicoGraphics, bitmap8_width
 def _geometry(width: int = 240, height: int = 240, scale: int = 1) -> countdown.Geometry:
     panel = FakePicoGraphics(width, height)
     return countdown_boot.build_geometry(
-        panel, "bitmap8", 8, scale, clock_badge_boot.build_geometry(panel, "bitmap8", 8, scale)
+        panel, scale, clock_badge_boot.build_geometry(panel, scale)
     )
 
 
@@ -28,7 +28,7 @@ def test_the_ring_wraps_the_badge_and_the_texts_sit_a_margin_in_from_the_corners
     scale: int, size: int, outer_r: int
 ) -> None:
     geom = _geometry(size, size, scale)
-    badge = clock_badge_boot.build_geometry(FakePicoGraphics(size, size), "bitmap8", 8, scale)
+    badge = clock_badge_boot.build_geometry(FakePicoGraphics(size, size), scale)
     margin = 8 * scale
     text_scale = 3 * scale
     cell_height = 8 * text_scale

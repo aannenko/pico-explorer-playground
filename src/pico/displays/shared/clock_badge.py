@@ -42,7 +42,7 @@ class ClockBadge:
     """The weekday, time and date in a ring, which the views that show it share.
 
     A view showing it calls ``draw`` whenever it paints over the badge, entering included, then ``write_clock`` to
-    keep the time current.  Both draw texts in the selected font, which must be the one the geometry was built with.
+    keep the time current.
     """
 
     def __init__(

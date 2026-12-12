@@ -27,23 +27,14 @@ class TestHeaderDateX:
     def test_date_starts_after_the_widest_time_and_a_space(self):
         gfx = FakePicoGraphics()
 
-        assert header_date_x(gfx, "bitmap8", 3) == 75  # "00:00" 63 px + a space's 12 px advance
-
-    def test_selects_the_font_before_measuring(self):
-        gfx = FakePicoGraphics()
-        gfx.set_font("some-other-font")
-
-        header_date_x(gfx, "bitmap8", 3)
-
-        fonts = [c[1][0] for c in gfx.calls if c[0] == "set_font"]
-        assert fonts[-1] == "bitmap8"
+        assert header_date_x(gfx, 3) == 75  # "00:00" 63 px + a space's 12 px advance
 
 
 class TestHeaderFits:
     def _widest_header_px(self, gfx: FakePicoGraphics, scale: int) -> int:
         """The widest header over two years of days, its date placed at ``header_date_x``."""
         start = time.mktime((2026, 1, 1, 0, 0, 0, 0, 0))
-        date_x = header_date_x(gfx, "bitmap8", scale)
+        date_x = header_date_x(gfx, scale)
         return max(
             date_x + gfx.measure_text(format_header_time(start + day * _DAY_SEC)[1], scale=scale)
             for day in range(731)
@@ -55,7 +46,7 @@ class TestHeaderFits:
         gfx = FakePicoGraphics()
         width, _height = gfx.get_bounds()
 
-        assert header_fits(gfx, "bitmap8", scale, width) is fits
+        assert header_fits(gfx, scale, width) is fits
 
     def test_boundary_is_the_widest_real_header(self):
         """The check must bound every date the formatter emits, and no more: it fits exactly the widest one."""
@@ -63,5 +54,5 @@ class TestHeaderFits:
         widest = self._widest_header_px(gfx, 3)
 
         assert widest == 222
-        assert header_fits(gfx, "bitmap8", 3, widest)
-        assert not header_fits(gfx, "bitmap8", 3, widest - 1)
+        assert header_fits(gfx, 3, widest)
+        assert not header_fits(gfx, 3, widest - 1)

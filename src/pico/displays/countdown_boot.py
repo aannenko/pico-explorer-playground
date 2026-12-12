@@ -9,7 +9,7 @@ from picographics import PicoGraphics  # type: ignore
 
 from displays.countdown import DONE_TEXT, LABELS, PAUSED_TEXT, RING_SEGMENTS, Geometry
 from displays.shared import clock_badge
-from displays.shared.typography import DESCENDER_ROWS, LARGE_TEXT_SCALE, MARGIN_PX
+from displays.shared.typography import DESCENDER_ROWS, FONT_HEIGHT_PX, LARGE_TEXT_SCALE, MARGIN_PX
 
 _RING_PX = const(24)
 # How far the clearing polygons reach past the ring's outer edge, in panel pixels at any scale: circle() fills up to
@@ -20,13 +20,7 @@ _WIDEST_ELAPSED_TEXT = "00:00:00"
 _WIDEST_REMAINING_TEXT = "-00:00:00"
 
 
-def build_geometry(
-    pico_graphics: PicoGraphics,
-    font: str,
-    font_height: int,
-    ui_scale: int,
-    badge: clock_badge.Geometry,
-) -> Geometry:
+def build_geometry(pico_graphics: PicoGraphics, ui_scale: int, badge: clock_badge.Geometry) -> Geometry:
     """Return the ring around ``badge``, its inner edge on the badge's, and the corner text cells, ``MARGIN_PX`` in
     from the panel's edges.
 
@@ -35,7 +29,6 @@ def build_geometry(
     """
     geom = Geometry()
     geom.pico_graphics = pico_graphics
-    geom.font = font
     width, height = pico_graphics.get_bounds()
     x_center = badge.x_center
     y_center = badge.y_center
@@ -46,19 +39,18 @@ def build_geometry(
     outer_poly_r = geom.outer_r + _RING_OVERDRAW_PX
     # Whole on the panel, which also keeps every vertex positive: MicroPython's arrays silently wrap a negative one.
     if min(x_center, y_center) < outer_poly_r or x_center + outer_poly_r >= width or y_center + outer_poly_r >= height:
-        raise RuntimeError("countdown geometry: ring larger than the panel (font/scale too large)")
+        raise RuntimeError("countdown geometry: ring larger than the panel")
 
     text_scale = LARGE_TEXT_SCALE * ui_scale
     geom.text_scale = text_scale
     margin = MARGIN_PX * ui_scale
-    pico_graphics.set_font(font)
     label_width = max(pico_graphics.measure_text(label, scale=text_scale) for label in LABELS)
     status_width = max(pico_graphics.measure_text(text, scale=text_scale) for text in (PAUSED_TEXT, DONE_TEXT))
     elapsed_width = pico_graphics.measure_text(_WIDEST_ELAPSED_TEXT, scale=text_scale)
     remaining_width = pico_graphics.measure_text(_WIDEST_REMAINING_TEXT, scale=text_scale)
-    # The margins are measured to ink, but each cell erases its whole font cell: another font may ink its last row.
-    cell_height = font_height * text_scale
-    bottom_y = height - margin - (font_height - DESCENDER_ROWS) * text_scale
+    # The margins are measured to ink; each cell erases its whole font cell.
+    cell_height = FONT_HEIGHT_PX * text_scale
+    bottom_y = height - margin - (FONT_HEIGHT_PX - DESCENDER_ROWS) * text_scale
     geom.label_rect = (margin, margin, label_width, cell_height)
     geom.status_rect = (width - margin - status_width, margin, status_width, cell_height)
     geom.elapsed_rect = (margin, bottom_y, elapsed_width, cell_height)
@@ -121,4 +113,4 @@ def _check_cells(
             if x < other_x + other_w and other_x < x + w and y < other_y + other_h and other_y < y + h:
                 fits = False
         if not fits:
-            raise RuntimeError("countdown geometry: corner texts overlap the ring or each other (font/scale too large)")
+            raise RuntimeError("countdown geometry: corner texts overlap the ring or each other")

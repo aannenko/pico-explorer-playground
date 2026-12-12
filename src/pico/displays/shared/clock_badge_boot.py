@@ -7,7 +7,7 @@ from picographics import PicoGraphics  # type: ignore
 from displays.shared.clock_badge import Geometry
 from displays.shared.header import MONTH_NAMES, WEEKDAY_NAMES
 from displays.shared.header_boot import WIDEST_MDAY_TEXT, WIDEST_TIME_TEXT, widest_name
-from displays.shared.typography import DESCENDER_ROWS, LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE
+from displays.shared.typography import DESCENDER_ROWS, FONT_HEIGHT_PX, LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE
 
 # Black space between the smallest disc that holds every badge line and the ring.
 _PADDING_PX = const(5)
@@ -16,7 +16,7 @@ _RING_PX = const(2)
 _BORDER_PX = const(2)
 
 
-def build_geometry(pico_graphics: PicoGraphics, font: str, font_height: int, ui_scale: int) -> Geometry:
+def build_geometry(pico_graphics: PicoGraphics, ui_scale: int) -> Geometry:
     """Return the badge at the panel centre: the weekday and date in small text above and below the time in large
     text, ``MARGIN_PX`` apart in ink, inside the ring."""
     geom = Geometry()
@@ -32,10 +32,9 @@ def build_geometry(pico_graphics: PicoGraphics, font: str, font_height: int, ui_
     label_scale = SMALL_TEXT_SCALE * ui_scale
     time_scale = LARGE_TEXT_SCALE * ui_scale
     margin = MARGIN_PX * ui_scale
-    ink_rows = font_height - DESCENDER_ROWS
+    ink_rows = FONT_HEIGHT_PX - DESCENDER_ROWS
     label_ink_height = ink_rows * label_scale
     time_height = ink_rows * time_scale
-    pico_graphics.set_font(font)
     weekday_width = pico_graphics.measure_text(
         widest_name(pico_graphics, WEEKDAY_NAMES, label_scale), scale=label_scale
     )
@@ -53,7 +52,7 @@ def build_geometry(pico_graphics: PicoGraphics, font: str, font_height: int, ui_
     geom.cell_rects = (
         (x_center - weekday_width // 2, weekday_y, weekday_width, label_ink_height),
         (x_center - time_width // 2, time_y, time_width, time_height),
-        (x_center - date_width // 2, date_y, date_width, font_height * label_scale),
+        (x_center - date_width // 2, date_y, date_width, FONT_HEIGHT_PX * label_scale),
     )
     geom.cell_scales = (label_scale, time_scale, label_scale)
 

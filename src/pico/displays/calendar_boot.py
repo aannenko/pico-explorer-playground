@@ -7,7 +7,7 @@ from picographics import PicoGraphics  # type: ignore
 from displays.calendar import BADGE_TEXT, TOMORROW_TEXT, Geometry
 from displays.shared.header import WEEKDAY_NAMES
 from displays.shared.header_boot import WIDEST_TIME_TEXT, header_date_x, header_fits, widest_date, widest_name
-from displays.shared.typography import DESCENDER_ROWS, LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
+from displays.shared.typography import DESCENDER_ROWS, FONT_HEIGHT_PX, LARGE_TEXT_SCALE, SMALL_TEXT_SCALE
 
 _BODY_MARGIN_PX = const(3)
 # Above and below a field's text.
@@ -24,14 +24,7 @@ _GLYPH_GAP_PX = const(8)
 _BADGE_R_PX = const(7)
 
 
-def build_geometry(
-    pico_graphics: PicoGraphics,
-    font: str,
-    font_height: int,
-    ui_scale: int,
-    glyph_width: int,
-    glyph_height: int,
-) -> Geometry:
+def build_geometry(pico_graphics: PicoGraphics, ui_scale: int, glyph_width: int, glyph_height: int) -> Geometry:
     """Return the Calendar view's layout.
 
     ``glyph_width`` and ``glyph_height`` bound the art in its native pixels; glyphs are drawn at the small text's
@@ -41,22 +34,21 @@ def build_geometry(
     geom = Geometry()
     geom.pico_graphics = pico_graphics
     geom.width, geom.height = pico_graphics.get_bounds()
-    geom.font = font
     header_text_scale = LARGE_TEXT_SCALE * ui_scale
     label_text_scale = SMALL_TEXT_SCALE * ui_scale
 
     # The badge sits after the date, as far from it as the header's characters are from one another.
     geom.badge_r = _BADGE_R_PX * ui_scale
     badge_room = 2 * geom.badge_r + 1 + header_text_scale
-    if not header_fits(pico_graphics, font, header_text_scale, geom.width - badge_room):
-        raise RuntimeError("calendar geometry: no room for header (font/scale too large)")
+    if not header_fits(pico_graphics, header_text_scale, geom.width - badge_room):
+        raise RuntimeError("calendar geometry: no room for header")
     geom.header_text_scale = header_text_scale
-    geom.date_x = header_date_x(pico_graphics, font, header_text_scale)
+    geom.date_x = header_date_x(pico_graphics, header_text_scale)
     geom.label_text_scale = label_text_scale
     geom.badge_x = geom.width - geom.badge_r - 1
-    geom.badge_y = ((font_height - DESCENDER_ROWS) * header_text_scale - 1) // 2
+    geom.badge_y = ((FONT_HEIGHT_PX - DESCENDER_ROWS) * header_text_scale - 1) // 2
     geom.badge_text_x = geom.badge_x - pico_graphics.measure_text(BADGE_TEXT, scale=label_text_scale) // 2
-    geom.badge_text_y = geom.badge_y - (font_height - DESCENDER_ROWS) * label_text_scale // 2
+    geom.badge_text_y = geom.badge_y - (FONT_HEIGHT_PX - DESCENDER_ROWS) * label_text_scale // 2
 
     geom.time_right = max(
         pico_graphics.measure_text(WIDEST_TIME_TEXT, scale=label_text_scale),
@@ -73,14 +65,14 @@ def build_geometry(
     geom.text_inset = _TEXT_INSET_PX * ui_scale
     geom.note_gap = _NOTE_GAP_PX * ui_scale
     geom.bar_height = _BAR_PX * ui_scale
-    geom.field_height = (font_height - DESCENDER_ROWS) * label_text_scale + 2 * geom.field_pad
+    geom.field_height = (FONT_HEIGHT_PX - DESCENDER_ROWS) * label_text_scale + 2 * geom.field_pad
     slot_gap = _SLOT_GAP_PX * ui_scale
     geom.slot_pitch = geom.field_height + geom.bar_height + slot_gap
-    geom.body_top = font_height * header_text_scale + _BODY_MARGIN_PX * ui_scale
+    geom.body_top = FONT_HEIGHT_PX * header_text_scale + _BODY_MARGIN_PX * ui_scale
     # A day header takes a slot, and the event after it another.
     geom.slot_count = (geom.height - geom.body_top + slot_gap) // geom.slot_pitch
     if geom.slot_count < 2:
-        raise RuntimeError("calendar geometry: no room for two slots (font/scale too large)")
+        raise RuntimeError("calendar geometry: no room for two slots")
     if glyph_height * label_text_scale > geom.field_height:
         raise RuntimeError("calendar geometry: glyph taller than field")
     room = geom.width - geom.field_x

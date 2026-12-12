@@ -6,7 +6,7 @@ from picographics import PicoGraphics  # type: ignore
 
 from displays import sensors
 from displays.shared import clock_badge, icons_p4
-from displays.shared.typography import DESCENDER_ROWS, LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE
+from displays.shared.typography import DESCENDER_ROWS, FONT_HEIGHT_PX, LARGE_TEXT_SCALE, MARGIN_PX, SMALL_TEXT_SCALE
 
 _HISTORY_MS = const(24 * 3600 * 1000)
 _GUTTER_PX = const(3)
@@ -19,8 +19,6 @@ _WIDEST_VALUE_TEXT = "-88.8"
 
 def build_layout(
     pico_graphics: PicoGraphics,
-    font: str,
-    font_height: int,
     ui_scale: int,
     tick_period_ms: int,
     badge: clock_badge.Geometry,
@@ -32,7 +30,7 @@ def build_layout(
     ``RuntimeError`` if a graph or icon cannot fit, or a quadrant's elements overlap each other or the badge, or
     leave the quadrant.
     """
-    layout = _Layout(pico_graphics, font, font_height, ui_scale, tick_period_ms, badge)
+    layout = _Layout(pico_graphics, ui_scale, tick_period_ms, badge)
     return layout.geom, tuple(layout.place_quadrant(i) for i in range(len(sensors.METRICS)))
 
 
@@ -56,8 +54,6 @@ class _Layout:
     def __init__(
         self,
         pico_graphics: PicoGraphics,
-        font: str,
-        font_height: int,
         ui_scale: int,
         tick_period_ms: int,
         badge: clock_badge.Geometry,
@@ -66,20 +62,18 @@ class _Layout:
         self.geom = geom
         self.badge = badge
         geom.pico_graphics = pico_graphics
-        geom.font = font
         value_text_scale = LARGE_TEXT_SCALE * ui_scale
         label_text_scale = SMALL_TEXT_SCALE * ui_scale
         geom.value_text_scale = value_text_scale
         geom.label_text_scale = label_text_scale
         width, height = pico_graphics.get_bounds()
-        pico_graphics.set_font(font)
         self.col_spans = _split(width, _GUTTER_PX * ui_scale)
         self.row_spans = _split(height, _GUTTER_PX * ui_scale)
         self.margin = MARGIN_PX * ui_scale
         geom.column_width = ui_scale
         geom.line_thickness = ui_scale
 
-        ink_rows = font_height - DESCENDER_ROWS
+        ink_rows = FONT_HEIGHT_PX - DESCENDER_ROWS
         self.value_width = pico_graphics.measure_text(_WIDEST_VALUE_TEXT, scale=value_text_scale)
         self.value_height = ink_rows * value_text_scale
         self.range_width = max(
@@ -91,7 +85,7 @@ class _Layout:
         )
         self.label_ink_height = ink_rows * label_text_scale
         # The whole cell, since "warming..." descends.
-        self.range_height = font_height * label_text_scale
+        self.range_height = FONT_HEIGHT_PX * label_text_scale
         self.icon_row_height = _ICON_ROW_PX * ui_scale
         geom.icon_scale = self.icon_row_height // max(
             icons_p4.icon_height(metric[1][0]) for metric in sensors.METRICS
@@ -106,7 +100,7 @@ class _Layout:
         geom.graph_height = min(self.row_spans[0][1], self.row_spans[1][1]) - self.graph_offset
         narrowest = min(self.col_spans[0][1], self.col_spans[1][1]) // geom.column_width
         if geom.graph_height < geom.line_thickness or narrowest < 1:
-            raise RuntimeError("sensors geometry: no room for graph (font/scale too large)")
+            raise RuntimeError("sensors geometry: no room for graph")
 
         geom.graph_columns = max(self.col_spans[0][1], self.col_spans[1][1]) // geom.column_width
         geom.ticks_per_commit = -(-_HISTORY_MS // (tick_period_ms * narrowest))
@@ -204,6 +198,4 @@ def _check_layout(
             if x < other_x + other_w and other_x < x + w and y < other_y + other_h and other_y < y + h:
                 fits = False
         if not fits:
-            raise RuntimeError(
-                "sensors geometry: a quadrant's elements overlap or leave it (font/scale too large)"
-            )
+            raise RuntimeError("sensors geometry: a quadrant's elements overlap or leave it")

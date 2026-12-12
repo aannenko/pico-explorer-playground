@@ -10,12 +10,8 @@ WIDEST_TIME_TEXT = "00:00"
 WIDEST_MDAY_TEXT = "20"
 
 
-def header_date_x(pico_graphics: PicoGraphics, font: str, text_scale: int) -> int:
-    """Return where the header's date starts: after the widest time and a space, so it never moves.
-
-    Sets ``font`` first because ``measure_text`` uses the currently selected font.
-    """
-    pico_graphics.set_font(font)
+def header_date_x(pico_graphics: PicoGraphics, text_scale: int) -> int:
+    """Return where the header's date starts: after the widest time and a space, so it never moves."""
     # A space's advance is its width plus one glyph spacing, which is text_scale px.
     return (
         pico_graphics.measure_text(WIDEST_TIME_TEXT, scale=text_scale)
@@ -24,14 +20,13 @@ def header_date_x(pico_graphics: PicoGraphics, font: str, text_scale: int) -> in
     )
 
 
-def header_fits(pico_graphics: PicoGraphics, font: str, text_scale: int, width: int) -> bool:
+def header_fits(pico_graphics: PicoGraphics, text_scale: int, width: int) -> bool:
     """Return whether every header ``format_header_time`` can produce fits ``width`` px with its date at
     ``header_date_x``.
 
-    ``PicoGraphics.text()`` clips silently, so check the fit before drawing.  Selects ``font``, as
-    ``header_date_x`` does.
+    ``PicoGraphics.text()`` clips silently, so check the fit before drawing.
     """
-    date_x = header_date_x(pico_graphics, font, text_scale)
+    date_x = header_date_x(pico_graphics, text_scale)
     return date_x + pico_graphics.measure_text(widest_date(pico_graphics, text_scale), scale=text_scale) <= width
 
 

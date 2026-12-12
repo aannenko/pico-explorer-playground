@@ -13,6 +13,7 @@ import pytest
 import config_defaults
 import displays.sensors as sensors
 from displays.shared import _icons_data as icons
+from displays.shared.typography import FONT
 from services import wifi_client
 from services.tick_scheduler import TickScheduler
 
@@ -52,11 +53,15 @@ class _Pin:
         self.irq_handler = handler
 
 
+class _MeasuringPanel(FakePicoGraphics):
+    def measure_text(self, text: str, scale: int) -> int:
+        self.calls.append(("measure_text", (text,), {"scale": scale}))
+        return super().measure_text(text, scale)
+
+
 def _sensors_display(app_module, panel: FakePicoGraphics, scale: int, tick_scheduler: TickScheduler):
     """The app's Sensors view of ``panel`` at ``scale``, around its own clock badge."""
-    badge_geometry = app_module.clock_badge_boot.build_geometry(
-        panel, config_defaults.FONT, config_defaults.FONT_HEIGHT_PX, scale
-    )
+    badge_geometry = app_module.clock_badge_boot.build_geometry(panel, scale)
     return app_module._build_sensors_display(
         *app_module._build_sensors_layout(panel, scale, tick_scheduler.tick_period_ms, badge_geometry),
         app_module.clock_badge.ClockBadge(badge_geometry, _Clock().now),
@@ -241,6 +246,48 @@ def test_one_configured_scale_reaches_every_view_and_stream_cap(app_module, monk
     app.display_manager.next()
     assert ("text", ("13:08", 0, 0), {"scale": 6}) in panel.calls
     assert ("rectangle", (114, 54, 4, 487), {}) in panel.calls
+
+
+def test_composition_selects_the_font_once_before_anything_measures_and_no_view_selects_another(
+    app_module, monkeypatch, fake_ticks
+) -> None:
+    _install_hardware_and_network_stand_ins(app_module, monkeypatch)
+    # Retired overrides a user's config.py may still hold.
+    monkeypatch.setattr(config_defaults, "FONT", "bitmap6", raising=False)
+    monkeypatch.setattr(config_defaults, "FONT_HEIGHT_PX", 6, raising=False)
+    panel = _MeasuringPanel()
+    app = app_module.build_app(panel, lambda f, arg: f(arg))
+    manager = app.display_manager
+    for _ in range(3):
+        manager.next()
+        for _ in range(2):
+            fake_ticks[0] += 60_000
+            manager.tick()
+        # Starts, pauses and resumes the countdown.
+        for _ in range(3):
+            manager.on_button_a_ref(0)
+        manager.on_button_b_ref(0)
+
+    names = [name for name, _args, _kwargs in panel.calls]
+    assert [args for name, args, _kwargs in panel.calls if name == "set_font"] == [(FONT,)]
+    assert names.index("set_font") < min(names.index("measure_text"), names.index("text"))
+    assert ("circle", (120, 120, 54), {}) in panel.calls
+
+
+def test_only_composition_selects_the_font() -> None:
+    selections: list[tuple[str, str]] = []
+    for path in sorted(PICO_SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        enclosing: dict[ast.AST, str] = {}
+        # Breadth-first, so an inner function's name overwrites its outer one's.
+        for scope in ast.walk(tree):
+            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for node in ast.walk(scope):
+                    enclosing[node] = scope.name
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "set_font":
+                selections.append((path.relative_to(PICO_SRC).as_posix(), enclosing.get(node, "<module>")))
+    assert selections == [("app.py", "build_app")]
 
 
 def test_released_boot_modules_stay_unloaded_and_unreachable_while_the_views_run(
