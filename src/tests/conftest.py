@@ -379,6 +379,24 @@ def app_module(monkeypatch):
             sys.modules["app"] = previous
 
 
+@pytest.fixture(autouse=True)
+def text_overflows(monkeypatch):
+    """The texts given to a ``TextCell`` too wide for it during the test, which fails at teardown unless it empties
+    this list: an overflow is a layout bug."""
+    from displays.base import TextCell
+
+    overflows: list[str] = []
+    draw_overflow = TextCell._draw_overflow
+
+    def recording_draw_overflow(cell, text: str) -> None:
+        overflows.append(text)
+        draw_overflow(cell, text)
+
+    monkeypatch.setattr(TextCell, "_draw_overflow", recording_draw_overflow)
+    yield overflows
+    assert overflows == [], "texts overflowed their TextCell"
+
+
 # DST test constants, used by test_time_service.
 CET_OFFSET_SEC = 3600
 CEST_EXTRA_SEC = 3600

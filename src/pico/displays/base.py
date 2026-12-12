@@ -1,6 +1,8 @@
 from micropython import const
 from picographics import PicoGraphics  # type: ignore
 
+from displays.shared.palette import LABEL_FOR_SLOT, RED
+
 # TextCell alignments: how many halves of the spare width go left of the text.
 ALIGN_LEFT = const(0)
 ALIGN_CENTER = const(1)
@@ -63,8 +65,10 @@ class RefreshGate:
 class TextCell:
     """A text slot that erases its rectangle to ``background`` and redraws only when its text changes.
 
-    ``rect`` is ``(x, y, width, height)``.  Only the text is remembered, so a new pen alone doesn't redraw.
-    Text wider than the rectangle overdraws its neighbours: ``PicoGraphics.text()`` doesn't clip.
+    ``rect`` is ``(x, y, width, height)``, and texts must be single lines of printable ASCII.  Only widths are checked:
+    the rectangle must be tall enough for every text written to it, and a text wider than it, a layout bug, is logged
+    and shown from its start, cut to the rectangle, on red.  The panel must be unclipped while a cell writes: an
+    overflow sets a clip, then removes it.  Only the text is remembered, so a new pen alone doesn't redraw.
     """
 
     def __init__(
@@ -92,15 +96,33 @@ class TextCell:
             return False
         # Remembered only once drawn, so a write cut short by an exception is redone by the next one.
         self._text = None
-        gfx = self._gfx
-        gfx.set_pen(self._background)
-        gfx.rectangle(self._x, self._y, self._width, self._height)
-        if text:
-            x = self._x
-            if self._align != ALIGN_LEFT:
-                spare = self._width - gfx.measure_text(text, scale=self._scale)
-                x += spare * self._align // 2
-            gfx.set_pen(pen)
-            gfx.text(text, x, self._y, scale=self._scale)
+        # Reads self._gfx at each use and holds no try block: a local or a try would push this frame past the 11 words
+        # MicroPython keeps on the C stack, and every call would then try to allocate it on the heap.
+        spare = self._width - self._gfx.measure_text(text, scale=self._scale) if text else self._width
+        if spare < 0:
+            self._draw_overflow(text)
+        else:
+            self._gfx.set_pen(self._background)
+            self._gfx.rectangle(self._x, self._y, self._width, self._height)
+            if text:
+                self._gfx.set_pen(pen)
+                self._gfx.text(text, self._x + spare * self._align // 2, self._y, scale=self._scale)
         self._text = text
         return True
+
+    def _draw_overflow(self, text: str) -> None:
+        gfx = self._gfx
+        x = self._x
+        y = self._y
+        gfx.set_pen(RED)
+        gfx.rectangle(x, y, self._width, self._height)
+        gfx.set_clip(x, y, self._width, self._height)
+        try:
+            gfx.set_pen(LABEL_FOR_SLOT[RED])
+            gfx.text(text, x, y, scale=self._scale)
+        finally:
+            # clear() fills only the clip, so a clip left behind would cut the next repaint short.
+            gfx.remove_clip()
+        # Printed piece by piece: formatting one string would allocate, and a MemoryError here would keep the marker
+        # off the panel.
+        print("[cell]", text, "overflows its cell at x, y, width", x, y, self._width)

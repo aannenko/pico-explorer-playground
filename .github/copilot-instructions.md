@@ -72,6 +72,7 @@ graph TD
 - `src/tests/conftest.py` shims the MicroPython-only modules, builtins and `time` functions (`mktime` / `gmtime` in UTC).
 - Services / displays are tested via direct method calls with injected fakes (`schedule`, `timer_factory`, `pwm_factory`, `pin_factory`, `get_time`) — no real timer / schedule mocking.
 - Use `_fakes.bitmap8_width(text, scale)` to measure text width in tests, and `_fakes.circle_pixels` / `_fakes.polygon_pixels`, ports of the firmware's fills, to test which pixels a draw paints.
+- `conftest.py`'s autouse `text_overflows` fixture fails, at teardown, any test in which a `TextCell` was given a text wider than its cell; a test expecting one asserts on that list, then empties it.
 - Host tests don't establish on-device heap headroom or hardware wiring.
 
 ## Coding conventions

@@ -182,6 +182,12 @@ class FakePicoGraphics:
     def line(self, x1: int, y1: int, x2: int, y2: int) -> None:
         self.calls.append(("line", (x1, y1, x2, y2), {}))
 
+    def set_clip(self, x: int, y: int, w: int, h: int) -> None:
+        self.calls.append(("set_clip", (x, y, w, h), {}))
+
+    def remove_clip(self) -> None:
+        self.calls.append(("remove_clip", (), {}))
+
     def get_bounds(self) -> tuple[int, int]:
         return self._bounds
 

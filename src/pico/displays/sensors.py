@@ -107,8 +107,7 @@ def _format_value(value: float, decimals: int) -> str:
     the nearest integer, clamped to -999..9999.
 
     ``value`` must not be NaN.  ``decimals`` must be at most 1, or an
-    in-range value can be wider than the value cell: ``PicoGraphics.text()``
-    doesn't clip to it, so an overflow would overdraw its neighbours.
+    in-range value can be wider than the value cell.
     """
     # Range-check the rounded value: -99.99 formats as "-100.0", which overflows.
     if decimals > 0 and -100 < round(value, decimals) < 100:
