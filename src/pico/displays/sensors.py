@@ -368,9 +368,9 @@ class _Quadrant:
     def _write_range(self, lo: float, hi: float) -> bool:
         self._range_lo = lo
         self._range_hi = hi
-        return self._range_cell.write(
-            _format_value(lo, self._decimals) + RANGE_SEPARATOR + _format_value(hi, self._decimals), DARK_GRAY
-        )
+        # One f-string allocates one string, where joining with + allocates one per join.
+        text = f"{_format_value(lo, self._decimals)}{RANGE_SEPARATOR}{_format_value(hi, self._decimals)}"
+        return self._range_cell.write(text, DARK_GRAY)
 
     def _write_history_range(self, lo: int, hi: int) -> None:
         """Show the range of history samples ``lo``..``hi``, or a blank range when ``hi`` is ``MISSING``."""
