@@ -53,10 +53,12 @@ def test_a_preset_past_99_hours_widens_the_time_cells_for_its_third_hour_digit(m
 
     geom = _geometry(480, 480)
 
-    elapsed_text = countdown._format_hms(hundred_hours_sec)
+    elapsed_text = countdown._format_hms(hundred_hours_sec, "")
+    remaining_text = countdown._format_hms(hundred_hours_sec, "-")
     assert elapsed_text == "100:00:00"
+    assert remaining_text == "-100:00:00"
     assert geom.elapsed_rect[2] >= bitmap8_width(elapsed_text, 3)
-    assert geom.remaining_rect[2] >= bitmap8_width("-" + elapsed_text, 3)
+    assert geom.remaining_rect[2] >= bitmap8_width(remaining_text, 3)
 
 
 @pytest.mark.parametrize(

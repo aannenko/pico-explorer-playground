@@ -40,14 +40,19 @@ class ButtonDispatcher:
         buttons = self._buttons
         for index in range(len(buttons)):
             if buttons[index]._pending:
-                # Set before scheduling: the run can start at the first branch
-                # after schedule() returns, and must find it set to clear it.
-                self._pending = True
-                try:
-                    self._schedule(self._run_ref, 0)
-                except RuntimeError:
-                    self._pending = False
+                # A method of its own: inlined, its try block would push this frame past the 11 words MicroPython keeps
+                # on the C stack, and every call would then try to allocate it on the heap.
+                self._schedule_run()
                 return
+
+    def _schedule_run(self) -> None:
+        # Set before scheduling: the run can start at the first branch
+        # after schedule() returns, and must find it set to clear it.
+        self._pending = True
+        try:
+            self._schedule(self._run_ref, 0)
+        except RuntimeError:
+            self._pending = False
 
     def _run(self, _: int) -> None:
         self._pending = False

@@ -470,7 +470,7 @@ def test_button_resets_a_started_countdown_to_a_full_ring_and_its_label(state: i
 def test_a_render_with_nothing_changed_formats_draws_and_pushes_nothing(monkeypatch, state: int) -> None:
     rig = _rig_in(state)
 
-    def unexpected(sec: int) -> str:
+    def unexpected(sec: int, sign: str) -> str:
         pytest.fail("formatted a time that hadn't changed")
 
     monkeypatch.setattr(countdown, "_format_hms", unexpected)

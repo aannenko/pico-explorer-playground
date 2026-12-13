@@ -63,13 +63,18 @@ class Geometry:
 
 
 @micropython.native
-def _format_hms(sec: int) -> str:
+def _format_hms(sec: int, sign: str) -> str:
+    """Return ``sign`` then ``sec`` as hours, minutes and seconds, e.g. ``"-02:05:09"``, or past 999:59:59 as whole
+    hours, e.g. ``"1000 h"``.
+
+    ``sign`` is formatted in rather than joined on after, which would allocate a second string.
+    """
     hours = sec // 3600
     if 0 <= sec <= _MAX_PRINTED_SEC:
         minutes = sec // 60 % 60
         seconds = sec % 60
-        return f"{hours:02}:{minutes:02}:{seconds:02}"
-    return f"{hours} h"
+        return f"{sign}{hours:02}:{minutes:02}:{seconds:02}"
+    return f"{sign}{hours} h"
 
 
 class Display(_Display):
@@ -186,8 +191,8 @@ class Display(_Display):
             status = elapsed = remaining = ""
         else:
             status = PAUSED_TEXT if state == PAUSED else DONE_TEXT if state == DONE else ""
-            elapsed = _format_hms(elapsed_sec)
-            remaining = "-" + _format_hms(total_sec - elapsed_sec)
+            elapsed = _format_hms(elapsed_sec, "")
+            remaining = _format_hms(total_sec - elapsed_sec, "-")
         if self._label_cell.write(label, WHITE):
             drew = True
         if self._status_cell.write(status, GRAY):
