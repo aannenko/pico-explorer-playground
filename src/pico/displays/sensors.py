@@ -109,8 +109,9 @@ def _format_value(value: float, decimals: int) -> str:
     ``value`` must not be NaN.  ``decimals`` must be at most 1, or an
     in-range value can be wider than the value cell.
     """
-    # Range-check the rounded value: -99.99 formats as "-100.0", which overflows.
-    if decimals > 0 and -100 < round(value, decimals) < 100:
+    # Range-check the rounded value: -99.99 formats as "-100.0", which overflows.  Rounding moves a value by under 1,
+    # so only 99 <= |value| < 100 needs round(), which allocates a float.
+    if decimals > 0 and -100 < value < 100 and (-99 < value < 99 or -100 < round(value, decimals) < 100):
         return f"{value:.{decimals}f}"
     # Clamped before rounding, which raises for an infinity.
     if value > 9999:

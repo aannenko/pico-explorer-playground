@@ -198,6 +198,7 @@ def test_format_value_boundaries() -> None:
     assert [fn(v, 0) for v in (963.0, 1010.0, -50.0)] == ["963", "1010", "-50"]
     # -99.99 would format as "-100.0", 75 px against the 63 px "-88.8" budget.
     assert [fn(v, 1) for v in (100.0, -100.0, -99.99, 99.99)] == ["100", "-100", "-100", "100"]
+    assert [fn(v, 1) for v in (99.96, -99.96)] == ["100", "-100"]
     assert [fn(v, 1) for v in (250.7, 999.9, -100.7, 1234.7)] == ["251", "1000", "-101", "1235"]
     assert [fn(v, 1) for v in (9999.0, 10000.0, 99999.0, -999.0, -1000.0, -99999.5)] == [
         "9999",
@@ -210,6 +211,20 @@ def test_format_value_boundaries() -> None:
     assert [fn(v, 1) for v in (9999.4, 9999.5, -999.4, -999.5)] == ["9999", "9999", "-999", "-999"]
     inf = float("inf")
     assert [fn(inf, 1), fn(-inf, 1), fn(inf, 0), fn(-inf, 0)] == ["9999", "-999", "9999", "-999"]
+
+
+def test_format_value_rounds_to_decimals_only_near_100(monkeypatch) -> None:
+    rounded_values: list[float] = []
+
+    def recording_round(value: float, *decimals: int) -> float:
+        if decimals:
+            rounded_values.append(value)
+        return round(value, *decimals)
+
+    monkeypatch.setattr(sensors, "round", recording_round, raising=False)
+    for value in (22.4, 98.99, -98.99, 100.0, -100.0, 250.7, -1234.5):
+        sensors._format_value(value, 1)
+    assert rounded_values == []
 
 
 def test_band_index_puts_a_value_on_an_edge_in_the_band_above() -> None:
