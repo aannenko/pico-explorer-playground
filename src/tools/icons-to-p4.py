@@ -51,8 +51,8 @@ def _index_of(rgb, name, x, y):
     if rgb in _EXACT:
         return _EXACT[rgb]
     raise SystemExit(
-        "ERROR: {} pixel ({},{}) colour {} is not a palette colour.\n"
-        "       Author icons with the exact palette RGBs.".format(name, x, y, rgb))
+        f"ERROR: {name} pixel ({x},{y}) colour {rgb} is not a palette colour.\n"
+        "       Author icons with the exact palette RGBs.")
 
 
 def _pack(img: Image.Image, name) -> tuple[bytes, int, int]:
@@ -65,13 +65,12 @@ def _pack(img: Image.Image, name) -> tuple[bytes, int, int]:
     # Transparent is BLACK, the only colour getbbox() treats as empty.
     ink_box = img.getbbox()
     if ink_box is None:
-        raise SystemExit("ERROR: {} has no opaque pixels.".format(name))
+        raise SystemExit(f"ERROR: {name} has no opaque pixels.")
     left, top, right, bottom = ink_box
     w = right - left
     h = bottom - top
     if w > _MAX_SIDE_PX or h > _MAX_SIDE_PX:
-        raise SystemExit("ERROR: {} is {}x{} px; an icon may be at most {} px either way.".format(
-            name, w, h, _MAX_SIDE_PX))
+        raise SystemExit(f"ERROR: {name} is {w}x{h} px; an icon may be at most {_MAX_SIDE_PX} px either way.")
     px = img.load()
     out = bytearray((w * h + 1) // 2)
     ni = 0
@@ -88,7 +87,7 @@ def _pack(img: Image.Image, name) -> tuple[bytes, int, int]:
 
 def _literal(record: bytes) -> str:
     # Every byte escaped, so each byte's two hex digits read as its pair of palette slots.
-    return "b'" + "".join("\\x{:02x}".format(byte) for byte in record) + "'"
+    return "b'" + "".join(f"\\x{byte:02x}" for byte in record) + "'"
 
 
 def _emit(entries: list[tuple[str, bytes, int, int]], out_path: str | pathlib.Path) -> int:
@@ -104,14 +103,14 @@ def _emit(entries: list[tuple[str, bytes, int, int]], out_path: str | pathlib.Pa
         '"""',
         "",
         _BLOB_NAME + " = (",
-        "    {}  # pad: no handle is 0, so every one is truthy".format(_literal(b"\x00")),
+        f"    {_literal(b'\x00')}  # pad: no handle is 0, so every one is truthy",
     ]
     handles = []
     offset = 1
     for name, blob, w, h in entries:
         record = bytes((w, h)) + blob
-        lines.append("    {}  # {}".format(_literal(record), name))
-        handles.append("{} = {}".format(name, offset))
+        lines.append(f"    {_literal(record)}  # {name}")
+        handles.append(f"{name} = {offset}")
         offset += len(record)
     lines += [")", ""] + handles + [""]
     pathlib.Path(out_path).write_text("\n".join(lines), encoding="utf-8")
@@ -128,13 +127,12 @@ def main():
     for png in sorted(pathlib.Path(args.indir).glob("*.png")):
         name = png.stem.upper()
         if name == _BLOB_NAME:
-            raise SystemExit("ERROR: {} would be named {}, which the blob takes.".format(png.name, _BLOB_NAME))
+            raise SystemExit(f"ERROR: {png.name} would be named {_BLOB_NAME}, which the blob takes.")
         blob, w, h = _pack(Image.open(png), name)
         entries.append((name, blob, w, h))
 
     total = _emit(entries, args.out)
-    print("Wrote {} ({} icons, {} bytes packed) -> {}".format(
-        pathlib.Path(args.out).name, len(entries), total, args.out))
+    print(f"Wrote {pathlib.Path(args.out).name} ({len(entries)} icons, {total} bytes packed) -> {args.out}")
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ class HttpStatusError(HttpError):
     """Any non-2xx status."""
 
     def __init__(self, status: int) -> None:
-        super().__init__("HTTP status {}".format(status))
+        super().__init__(f"HTTP status {status}")
         self.status = status
 
 

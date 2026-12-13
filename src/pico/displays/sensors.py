@@ -111,7 +111,7 @@ def _format_value(value: float, decimals: int) -> str:
     """
     # Range-check the rounded value: -99.99 formats as "-100.0", which overflows.
     if decimals > 0 and -100 < round(value, decimals) < 100:
-        return "{:.{}f}".format(value, decimals)
+        return f"{value:.{decimals}f}"
     # Clamped before rounding, which raises for an infinity.
     if value > 9999:
         return "9999"

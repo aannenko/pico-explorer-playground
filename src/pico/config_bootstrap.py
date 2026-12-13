@@ -64,7 +64,7 @@ def _is_public_setting(name: str, value) -> bool:
 def _describe(value) -> str:
     name = type(value).__name__
     if name == "tuple":
-        return "tuple of length {}".format(len(value))
+        return f"tuple of length {len(value)}"
     if name == "list":
         # List length isn't validated, so reporting one would imply it must match.
         return "list"
@@ -130,10 +130,8 @@ def apply_overrides(defaults_name: str = "config_defaults", user_name: str = "co
     """
     if defaults_name == user_name:
         raise ValueError(
-            "defaults_name and user_name must differ ({!r} given for both) "
-            "— layering collapses if both layers point at the same module.".format(
-                defaults_name
-            )
+            f"defaults_name and user_name must differ ({defaults_name!r} given for both) "
+            "— layering collapses if both layers point at the same module."
         )
 
     existing = sys.modules.get(user_name)
@@ -143,11 +141,7 @@ def apply_overrides(defaults_name: str = "config_defaults", user_name: str = "co
     try:
         defaults = __import__(defaults_name)
     except ImportError as exc:
-        raise RuntimeError(
-            "{}.py is missing — code distribution is incomplete: {}".format(
-                defaults_name, exc
-            )
-        )
+        raise RuntimeError(f"{defaults_name}.py is missing — code distribution is incomplete: {exc}")
 
     if not _user_module_file_exists(user_name):
         raise MissingConfigError(
@@ -159,11 +153,9 @@ def apply_overrides(defaults_name: str = "config_defaults", user_name: str = "co
     try:
         user = __import__(user_name)
     except ImportError as exc:
-        raise RuntimeError(
-            "config.py exists but failed to import: {}".format(exc)
-        )
+        raise RuntimeError(f"config.py exists but failed to import: {exc}")
     except SyntaxError as exc:
-        raise RuntimeError("config.py has invalid syntax: {}".format(exc))
+        raise RuntimeError(f"config.py has invalid syntax: {exc}")
 
     defaults_settings = _collect_settings(defaults)
 
@@ -178,14 +170,10 @@ def apply_overrides(defaults_name: str = "config_defaults", user_name: str = "co
         key, default_val, user_val = mismatches[0]
         suffix = ""
         if len(mismatches) > 1:
-            suffix = " (and {} more)".format(len(mismatches) - 1)
+            suffix = f" (and {len(mismatches) - 1} more)"
         raise InvalidConfigError(
-            "config.{}: expected {} ({!r}), got {} ({!r}){}".format(
-                key,
-                _describe(default_val), default_val,
-                _describe(user_val), user_val,
-                suffix,
-            )
+            f"config.{key}: expected {_describe(default_val)} ({default_val!r}), "
+            f"got {_describe(user_val)} ({user_val!r}){suffix}"
         )
 
     for name in dir(user):
@@ -193,7 +181,7 @@ def apply_overrides(defaults_name: str = "config_defaults", user_name: str = "co
             continue
         value = getattr(user, name)
         if _is_public_setting(name, value):
-            print("config: ignoring unknown key {!r}".format(name))
+            print(f"config: ignoring unknown key {name!r}")
 
     for key, default_val in defaults_settings.items():
         if not hasattr(user, key):
